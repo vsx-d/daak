@@ -109,6 +109,7 @@ with sync_playwright() as p:
     bcode=get_code(b); ccode=get_code(c)
     connect(a,bcode)
     expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=15000)
+    expect(b.get_by_text('Alice wants to connect.',exact=True)).to_be_visible()
     expect(a.get_by_role('textbox',name='Write a message')).to_be_disabled()
     b.get_by_role('button',name='Accept',exact=True).click()
     expect(a.get_by_role('textbox',name='Write a message')).to_be_enabled()

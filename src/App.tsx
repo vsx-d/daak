@@ -466,9 +466,11 @@ function Chat({
   onConnect,
   onDetails,
   onAdd,
+  presence,
 }: {
   session?: SessionView;
   contact?: Contact;
+  presence?: Presence;
   onConnect: () => void;
   onDetails: () => void;
   onAdd: (pub: string) => void;
@@ -518,7 +520,8 @@ function Chat({
       </main>
     );
   const name = session?.name ?? contact!.name;
-  const status = session ? stateLabels[session.state] : "Not connected";
+  const status = (!session || ["closed", "failed"].includes(session.state)) && contact && presence === "offline"
+    ? "Offline" : session ? stateLabels[session.state] : "Not connected";
   const active = session?.state === "connected";
   return (
     <main className="conversation">
@@ -576,6 +579,7 @@ function Chat({
           <div className="chat-state">
             <ShieldCheck size={32} />
             <h2>Connection request</h2>
+            <p><strong>{session.profileName || session.name}</strong> wants to connect.</p>
             <p>
               {session.verified
                 ? "This contact proved their permanent identity."
@@ -1064,8 +1068,8 @@ function AddDialog({
   return (
     <Modal title="Save contact" onClose={onClose}>
       <p className="dialog-copy">
-        Save a public contact link or key. Saving never starts a connection
-        automatically.
+        Save a public contact link or key. When both people have saved each
+        other and use permanent identity, Daak connects automatically.
       </p>
       <form onSubmit={submit}>
         <label className="field-label" htmlFor="pub">
@@ -1364,6 +1368,13 @@ function DetailsDialog({
       {session?.pub && !contact && (
         <button className="secondary full" onClick={() => onAdd(session.pub!)}>
           <ContactRound size={16} /> Save contact
+        </button>
+      )}
+      {contact && (
+        <button className="secondary full" onClick={() => {
+          engine.setAutoConnect(contact.id, contact.autoConnect === false);
+        }}>
+          {contact.autoConnect === false ? "Enable automatic connection" : "Disable automatic connection"}
         </button>
       )}
       {contact && (
@@ -1958,6 +1969,7 @@ export function App() {
             key={session?.id ?? contact?.id ?? "home"}
             session={session}
             contact={contact}
+            presence={contact ? snap.presence[contact.id] : undefined}
             onConnect={
               session || contact ? () => void openSession() : openConnect
             }
@@ -1989,7 +2001,7 @@ export function App() {
             <div>
               <strong>Connection request</strong>
               <span>
-                {incomingRequest.name}
+                {incomingRequest.profileName || incomingRequest.name}
                 {incomingRequest.verified ? " · Verified identity" : ""}
               </span>
             </div>

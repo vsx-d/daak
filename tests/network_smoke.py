@@ -71,6 +71,7 @@ with sync_playwright() as p:
     a.get_by_role('button',name='Connect',exact=True).click()
     expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=25000)
     expect(b.get_by_role('dialog')).to_have_count(0)
+    expect(b.get_by_text('Alice wants to connect.',exact=True)).to_be_visible()
     expect(a.get_by_role('textbox',name='Write a message')).to_be_disabled()
     b.screenshot(path=str(SHOTS/'permanent-request.png'))
     b.get_by_role('button',name='Accept',exact=True).click()

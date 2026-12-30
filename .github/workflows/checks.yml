@@ -38,6 +38,7 @@ jobs:
           web=$!
           trap 'kill "$signal" "$web" 2>/dev/null || true' EXIT
           python -u tests/network_smoke.py
+          python -u tests/trusted_smoke.py
       - name: Permanent state-machine regression (simulated transport)
         if: always()
         run: |
@@ -48,6 +49,7 @@ jobs:
           web=$!
           trap 'kill "$signal" "$web" 2>/dev/null || true' EXIT
           DAAK_SIMULATION=1 python -u tests/network_smoke.py
+          DAAK_SIMULATION=1 python -u tests/trusted_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

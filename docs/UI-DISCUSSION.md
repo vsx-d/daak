@@ -131,3 +131,10 @@ Keep the edge-to-edge chats-first layout and fused selection. Matte charcoal sur
 - Start chatting saves the profile first, expands the ghost mark from its actual visible location until it fills the viewport, then reveals the home screen. Returning users bypass this animation; reduced-motion users go directly home.
 
 - Suppress browser-native tap flashes on buttons and links; preserve custom tactile press feedback and visible keyboard focus.
+
+## Trusted contact connections
+- Permanent identities that have mutually saved their keys and permit automatic connections can establish a background session after both sides prove key ownership. The lower peer ID dials to prevent simultaneous duplicate connections. Unknown or one-sided manual requests still need acceptance; old clients use their existing consent path.
+- Presence checks run while Daak is open, including background tabs when allowed by the browser. Explicitly unavailable signaling routes show Offline; failed transport probes remain unknown. Permanent mode is required for automatic pairing; temporary mode is not silently changed.
+- A saved contact can disable automatic connection in conversation details. Explicit End session pauses automatic reconnect for that contact in the current browser run; a manual reconnect or re-enabling the setting resumes it.
+- Local history opens without a connection, and the same permanent conversation is reused. Remote history remains permission-gated. The sender provides their username and optional photo before the existing prompt, after identity authentication for permanent connections; temporary names are self-asserted.
+- The new request card is deferred pending visual references.

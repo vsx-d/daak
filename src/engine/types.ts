@@ -16,6 +16,7 @@ export interface Contact {
   pub: string;
   avatar?: string;
   profileName?: string;
+  autoConnect?: boolean;
 }
 export interface Message {
   id: string;
