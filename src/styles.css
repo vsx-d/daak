@@ -2230,3 +2230,51 @@ textarea {
     transform: none;
   }
 }
+
+/* Shared identity slab: quiet translucent face and an opaque, scannable QR. */
+.brand-switch {display:grid; min-width:3.15em; align-items:center;}
+.brand-switch > span {grid-area:1/1; width:max-content;}
+.brand-switch > span:first-child {animation:daak-brand-latin 14s infinite;}
+.brand-switch > span:last-child {animation:daak-brand-hindi 14s infinite;opacity:0;letter-spacing:0;}
+@keyframes daak-brand-latin {0%,47%,100%{opacity:1;transform:translateY(0)} 50%,97%{opacity:0;transform:translateY(-3px)}}
+@keyframes daak-brand-hindi {0%,47%,100%{opacity:0;transform:translateY(3px)} 50%,97%{opacity:1;transform:translateY(0)}}
+.network-state svg:last-child {margin-inline-start:4px;transition:transform .2s ease;}
+.network-state:active svg:last-child {transform:rotate(90deg);}
+.glass-slab {width:100%;max-width:340px;box-sizing:border-box;margin:14px auto;padding:20px;border-radius:18px;text-align:left;overflow:hidden;color:var(--ink);background:radial-gradient(ellipse at 90% 100%,#68b5ff55,transparent 72%),linear-gradient(140deg,#f5f8ffb5,#b9d6f399);border-color:#fff9;box-shadow:inset 0 1px 0 #fff8;}
+:root[data-theme="dark"] .glass-slab {background:radial-gradient(ellipse at 90% 100%,#2876c660,transparent 75%),linear-gradient(140deg,#343b4c,#243047);border-color:#ffffff22;}
+.glass-slab .identity-card-head {gap:12px;align-items:center;}
+.glass-slab .avatar-large {width:54px;height:54px;font-size:20px;flex:none;}
+.glass-slab .identity-card-head strong {font-size:18px;line-height:1.3;}
+.glass-slab .identity-card-head small {font-size:12px;margin-top:4px;overflow-wrap:anywhere;}
+.slab-finish {display:flex;align-items:end;justify-content:space-between;min-height:110px;padding-top:22px;gap:12px;}
+.slab-finish img {width:58px;height:58px;object-fit:contain;opacity:.86;}
+.slab-finish small {font-size:11px;color:var(--muted);text-align:right;}
+.glass-slab .qr-wrap {width:100%;max-width:260px;min-height:180px;display:grid;place-items:center;padding:0;border-radius:12px;overflow:hidden;}
+.glass-slab .qr-wrap img {display:block;width:100%;height:auto;}
+.identity-preview {padding:0;border:0;background:none!important;box-shadow:none!important;backdrop-filter:none;}
+.identity-preview .glass-slab {animation:daak-slab-turn 240ms var(--ease-ui) both;}
+@keyframes daak-slab-turn {from{transform:perspective(800px) rotateY(-20deg);opacity:.6}to{transform:perspective(800px) rotateY(0);opacity:1}}
+.card-pagination {display:flex;justify-content:center;gap:8px;margin:0 auto 14px;}
+.card-pagination button {font-size:12px;color:var(--muted);padding:8px 17px;border-radius:9px;}
+.card-pagination button[aria-pressed="true"] {background:var(--incoming);color:var(--ink);}
+.profile-edit-row {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;}
+.profile-edit-row .field-label {margin:0;}
+.visually-hidden-file {position:absolute!important;inline-size:1px!important;block-size:1px!important;opacity:0;overflow:hidden;}
+.crop-editor {padding:12px 0;}
+.crop-window {width:min(230px,100%);aspect-ratio:1;position:relative;overflow:hidden;border-radius:50%;touch-action:none;cursor:grab;margin:0 auto;background:var(--incoming);outline:1px solid var(--line);}
+.crop-window img {position:absolute;max-width:none;object-fit:fill;pointer-events:none;}
+.crop-window:active {cursor:grabbing;}
+.crop-editor input[type="range"] {display:block;width:100%;padding:0;accent-color:var(--royal);height:24px;}
+.message-bubble.photo-bubble {padding:4px;max-width:300px;}
+.inline-photo-link {display:block;}
+.inline-photo {display:block;width:auto;max-width:100%;max-height:320px;object-fit:contain;border-radius:10px;}
+.seen-label {display:inline-block;margin-inline-start:8px;color:var(--muted);}
+.chat-state .glass-slab {max-width:300px;margin:0 auto 8px;}
+:root[data-page-hidden="true"] .brand-switch > span {animation-play-state:paused;}
+@media (prefers-reduced-motion:reduce) {.brand-switch > span:first-child{animation:none;opacity:1}.brand-switch > span:last-child{animation:none;opacity:0}.identity-preview .glass-slab{animation:none}}
+.slab-avatar {position:relative;display:inline-flex;flex:none;}
+.slab-avatar .slab-pencil {position:absolute;right:-5px;bottom:-4px;min-width:24px;min-height:24px;width:24px;height:24px;border-radius:8px;background:var(--chat);color:var(--ink);box-shadow:0 1px 5px #0002;}
+.identity-card-head strong .name-pencil {display:inline-grid;vertical-align:middle;min-width:28px;min-height:28px;width:28px;height:28px;}
+.network-label {display:flex;align-items:center;gap:8px;}
+.network-state .network-refresh {color:var(--muted);min-width:36px;min-height:36px;margin-left:1px;}
+.network-state .network-refresh svg {color:currentColor;margin:0;}

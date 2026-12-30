@@ -6,3 +6,6 @@ dist-simulation/
 .impeccable/
 *.local
 *.log
+
+dist-nostr-integration/
+dist-hybrid-integration/

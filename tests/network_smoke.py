@@ -62,6 +62,7 @@ with sync_playwright() as p:
     # Local avatar upload and remote display use an actual raster image.
     b.get_by_role('button',name='My identity').click()
     b.locator('input[type=file]').set_input_files(str(Path('public/icon-192.png').resolve()))
+    b.get_by_role('button',name='Apply crop').click()
     expect(b.locator('.identity-preview .avatar img')).to_be_visible()
     b.get_by_role('button',name='Save profile').click()
     bkey=permanent(b,keep_open=True)

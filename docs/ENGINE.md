@@ -29,3 +29,67 @@ Still required:
 - Up to 400 recent text messages per conversation are retained in local storage, subject to browser quota; quota failures are surfaced. No attachment blobs, drafts, recovery secrets, or private keys are included in the history records. Browser storage is not encrypted at rest. A permanent peer can reconnect to its existing row. A temporary conversation is archived when reloaded; a new temporary connection is not automatically associated with an old code.
 - Deleting a session disconnects it and removes its local transcript; the other peer's copy and a separately saved contact are unaffected. Approved history sharing copies messages to the peer and cannot be revoked remotely.
 - Source metadata is untrusted and bounded. New profile, typing, and history packets are handled only inside accepted sessions. Further real WebRTC and legacy-client interoperability checks remain required.
+
+## Dual signaling — development milestone, 30 December 2026
+
+```mermaid
+flowchart TD
+  UI[Daak UI] --> GL[GHOSTLINK engine]
+  GL --> SM[Signaling manager]
+  SM --> PJ[PeerJS]
+  SM --> TN[Trystero 0.27.0 + Nostr]
+  PJ --> RTC[WebRTC]
+  TN --> RTC
+```
+
+- Same-browser temporary pairing still tries BroadcastChannel first. The normal network route is PeerJS, compatible with existing GHOSTLINK peers; if registration is unavailable for 5 seconds or the outgoing channel fails/times out before opening (8 seconds), the manager tries Trystero once. Declines, failed identity proofs and expired consent are not converted into new requests. Recovery reuses the original engine session, authentication, resume window and local history.
+- A separate, deferred Nostr module warms the listener about 1.2 seconds after onboarding/initial startup. It uses three public relays from Trystero's deterministic relay selection; no app messaging server or database is added. The listener joins an invisible inbox derived from the current temporary route or permanent identity ID. A caller enters the target's inbox only when dialing or probing. The application does not offer group rooms or broadcast chat data. Trystero participants may discover one another at the transport layer, and public relay metadata is observable: the inbox is not a password or proof of identity. Private shared-secret pairwise rendezvous is a subsequent enhancement, not yet implemented.
+- All chat, profile and control packets are addressed to a specific direct peer and logical session ID. Permanent identity and presence are verified using the actual DTLS fingerprints, not a room label or Trystero ID. Incoming primary and alternate connections pass through the same consent checks. An absent or unverified peer is not falsely reported online; failed backup discovery means unknown. Signed mutual-save auto-connect retains the existing opt-out and deterministic dialer rules.
+- Outgoing rooms are bounded to 16 plus the local inbox, with 5 seconds of idle reuse after a probe or connection; presence probes retain the three-concurrent cap and back off Nostr probes per contact to one per minute. Temporary chats remain ephemeral at the connection level; text history is local as previously implemented. No offline delivery or guaranteed background operation when the browser suspends a page.
+- Dedicated binary-channel/legacy file negotiation and configured TURN are still the GHOSTLINK protocol. Cross-network ICE, TURN, binary transfers over native Trystero WebRTC and mobile browser suspension require physical-device verification.
+
+### Reproduce validation
+
+The normal build does not include the test RTC pipe. The local test relay implements a loopback-only NIP-01 subset, without persistent events or public service access. For an unrestricted development machine, run the Nostr integration test with no simulation flag to use real WebRTC:
+
+```sh
+npm ci
+npm test
+npx vite build --mode nostr-integration --outDir dist-nostr-integration
+node tests/nostr-relay.mjs
+# in another terminal:
+npx vite preview --outDir dist-nostr-integration --port 4175
+# in another terminal:
+python tests/nostr_smoke.py
+```
+
+For sandbox CI with no usable ICE candidates, set `DAAK_RTC_SIMULATION=1` for both the relay process and browser test. Trystero's actual Nostr discovery, signaling events, action framing and GHOSTLINK application protocol still run, but the test pipe provides synthetic DTLS fingerprints instead of native WebRTC. The `hybrid-integration` mode also attempts loopback PeerJS on port 9000; leave that server stopped to exercise the fallback. No test mode is deployed.
+
+### Local performance comparison
+
+Baseline: local dev HEAD `1e2e05d`, before the hybrid change. Current: production build after integration. Vite reported (decimal KB, gzip):
+
+| Asset | Baseline | Hybrid |
+| --- | ---: | ---: |
+| Initial JavaScript | 138.45 | 140.47 |
+| Deferred Nostr/Trystero chunk | — | 60.98 |
+| CSS | 8.28 | 8.28 |
+| Total JS after backup warms | 138.45 | 201.45 |
+
+A cold-onboarding lab smoke test used interleaved fresh Chromium 131 profiles, localhost, service workers blocked and software rendering; three runs per build. Median desktop FCP was 392.6 ms baseline vs 388.9 ms hybrid; DCL 98.7 vs 92.7 ms. At a 390×844 viewport and 4× CPU throttling, DCL was 212.9 vs 256.6 ms; FCP 616.1 vs 681.2 ms (one hybrid run did not report paint in the sampling window, so its median uses two samples). This is a small, noisy local benchmark, not a production Lighthouse score or a physical phone test. The deferred transport adds approximately 2 KB to initial compressed JS; after it warms, overall JS is approximately 45% larger. Public network connection latency and battery use are not measured here.
+
+Next performance priorities: avoid broadcasting full engine snapshots for each heartbeat/RTT change; preserve message list references and memoize chat rendering; profile sidebar blur/gradient GPU cost on actual mobile hardware; move growing history and image blobs to IndexedDB; lazy-load noncritical QR/profile features. Measure successful connection latency, fallback rate, reconnection time and long tasks on real Wi-Fi/mobile data before tuning any discovery race.
+
+## Local refinement: identity cards, receipts, and performance
+
+- Signed QR contact-card format: `#contact=<pub>&name=<username>&sig=<signature>` (ECDSA P-256/SHA-256; domain-separated canonical JSON). Key-only links remain valid. Signed link holders may request a photo through the presence protocol, and verify the responder's DTLS-bound identity before displaying it. No avatar bytes are encoded in QR.
+- `daak-cap-v2` negotiates trustworthy mutual-save inline imagery on an authenticated live link; `daak-photo-start/chunk/end/ok-v1` use ordered bounded 16 KiB payload chunks, shared relay allowance, image header/dimension checks, strict <2 MB, and local blob storage. 100-image local bound (under 200 MB); failed transfers clean up when possible. Non-mutual peers keep explicit file acceptance. Text-only approved history sharing does not silently fetch attachments.
+- `daak-seen-v1` accepts at most 64 outgoing message IDs per packet; app emits only for actually visible bubbles in a foreground focused chat. Internal `daak-ack-v1` deduplicates bounded resend (up to 3 total attempts, 20 per burst, session memory only). No offline mailbox, no ticks.
+- IndexedDB `daak-local-v2` stores conversation rows independently and photo blobs; migrates existing localStorage history only after commit. Retain 400-message per-chat cap. No server message storage.
+- QR encoder and crop UI lazy-load; stable message arrays + memoized chat timeline, lower heartbeat/RTT and route-stat cadence, and slower hidden-tab presence scans. Explicit refresh does not close healthy sessions. Pairwise private rendezvous rooms remain a future protocol migration; current invisible identity inbox topology preserved.
+
+### Refinement measurements (local production builds)
+
+Compared with the immediately preceding hybrid build: startup gzip JavaScript 140.47 → 136.99 KB (−2.5%); CSS 8.28 → 9.24 KB; deferred QR encoder 10.13 KB and crop editor 1.19 KB on demand; Nostr chunk remains 60.98 KB. Interleaved Chromium localhost desktop median FCP 239.9 → 243.6 ms; DOMContentLoaded 63.3 → 55.5 ms. Narrow 4× CPU runs had median DCL 208.7 → 187.7 ms; missing paint samples (2 of 3 before, 1 of 3 after) and one 1.5-second outlier make the mobile FCP result inconclusive. The data do not establish faster real-device performance. Actual mobile GPU, network and battery measurements remain pending.
+
+Validation: protocol unit suite (3 tests), local-browser smoke, simulated separate-profile network recovery, trusted mutual-contact smoke, signed-card/Seen/inline-photo smoke, signed-card online profile preview and independent legacy migration/reload check, plus Trystero with loopback Nostr relay and test RTC pipe. Real cross-network WebRTC and physical mobile suspension were not verified here.

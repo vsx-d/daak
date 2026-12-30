@@ -1,5 +1,6 @@
 """Mutual saved contacts: no prompt, one row, restart, opt-out."""
 import os
+from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 BASE=os.environ.get('DAAK_NETWORK_TEST_URL','http://127.0.0.1:4174')
 
@@ -36,6 +37,8 @@ def chat(page,name):
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True,executable_path=os.environ.get('CHROMIUM_PATH'),args=['--no-sandbox','--allow-loopback-in-peer-connection','--disable-features=WebRtcHideLocalIpsWithMdns'])
     ca,cb=[browser.new_context(viewport={'width':1280,'height':800}) for _ in range(2)]
+    if os.environ.get("DAAK_RTC_SIMULATION") == "1":
+        for ctx in (ca,cb): ctx.add_init_script(path=str(Path(__file__).with_name("rtc-simulation.js")))
     a,b=ca.new_page(),cb.new_page()
     errors=[]
     for page in (a,b): page.on('pageerror',lambda e:errors.append(str(e)))

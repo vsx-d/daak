@@ -17,12 +17,15 @@ export interface Contact {
   avatar?: string;
   profileName?: string;
   autoConnect?: boolean;
+  useProfileName?: boolean;
 }
 export interface Message {
   id: string;
   text: string;
   at: number;
   direction: "in" | "out";
+  seen?: boolean;
+  image?: { size: number; mime: string };
 }
 export interface Transfer {
   id: string;
