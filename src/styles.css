@@ -33,20 +33,20 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  color: #e9eefc;
-  background: #08121f;
-  --ink: #e9eefc;
-  --muted: #aab8d2;
-  --chat: #111a2b;
-  --glass: rgba(11, 24, 45, 0.53);
-  --line: rgba(173, 193, 231, 0.14);
-  --control: #202d43;
-  --surface: #1b273c;
-  --incoming: #25344d;
-  --outgoing: #0056ff;
-  --outgoing-text: #fff;
-  --sidebar-accent: #99c2ff;
-  --shadow: 0 21px 70px rgba(0, 0, 0, 0.45);
+  color: #f0f2f7;
+  background: #101116;
+  --ink: #f0f2f7;
+  --muted: #a8b0bf;
+  --chat: #101116;
+  --glass: linear-gradient(180deg, rgba(7, 9, 14, 0.82), rgba(7, 9, 14, 0.68) 54%, rgba(7, 9, 14, 0.56));
+  --line: rgba(198, 210, 232, 0.14);
+  --control: #24272f;
+  --surface: #1a1c23;
+  --incoming: #20232b;
+  --outgoing: #233d70;
+  --outgoing-text: #f4f7ff;
+  --sidebar-accent: #8ec9ff;
+  --shadow: 0 21px 70px rgba(0, 0, 0, 0.55);
 }
 * {
   box-sizing: border-box;
@@ -109,6 +109,10 @@ p {
   background: #a3c4ff;
   color: #14264c;
 }
+:root[data-theme="dark"] ::selection {
+  background: #365fa2;
+  color: #fff;
+}
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(117, 141, 190, 0.45) transparent;
@@ -161,20 +165,20 @@ svg {
   animation: daak-fluid-current 29s ease-in-out infinite alternate;
 }
 :root[data-theme="dark"] .ambient-field {
-  background: #0b142a;
+  background: #080a11;
 }
 :root[data-theme="dark"] .ambient-field::before {
   background:
-    radial-gradient(ellipse 34% 30% at 35% 24%, #0056ff 10%, transparent 100%),
-    radial-gradient(ellipse 38% 34% at 65% 70%, #2277ff 5%, transparent 100%),
-    radial-gradient(ellipse 35% 23% at 62% 36%, #195aa2 10%, transparent 100%),
-    linear-gradient(145deg, #0b142a 12%, #132950 55%, #0e1730 90%);
+    radial-gradient(ellipse 33% 28% at 35% 17%, #172b57 0%, transparent 100%),
+    radial-gradient(ellipse 48% 32% at 77% 75%, transparent 25%, #123777 47%, #1a4dee 57%, transparent 88%),
+    radial-gradient(ellipse 39% 24% at 18% 63%, #0645dd 0%, transparent 100%),
+    linear-gradient(155deg, #080a11 18%, #0b1020 58%, #0a0d15 90%);
 }
 :root[data-theme="dark"] .ambient-field::after {
   background:
-    radial-gradient(ellipse 32% 22% at 61% 24%, #3979d7 15%, transparent 100%),
-    radial-gradient(ellipse 34% 22% at 39% 57%, #0048d7 12%, transparent 100%),
-    radial-gradient(ellipse 41% 20% at 66% 83%, #2277ff 12%, transparent 100%);
+    radial-gradient(ellipse 30% 18% at 67% 37%, rgba(26, 65, 150, 0.55), transparent 100%),
+    radial-gradient(ellipse 31% 17% at 37% 69%, rgba(0, 86, 255, 0.9), transparent 100%),
+    radial-gradient(ellipse 38% 14% at 64% 87%, rgba(34, 119, 255, 0.85), transparent 100%);
 }
 @keyframes daak-fluid-flow {
   0% { transform: translate(-8%, -7%) rotate(-12deg) scale(1.02); }
@@ -213,8 +217,10 @@ svg {
   --sidebar-accent: #003aab;
 }
 :root[data-theme="dark"] .sidebar {
-  --muted: #b6c5df;
-  --sidebar-accent: #accdff;
+  --muted: #b0b9cb;
+  --sidebar-accent: #8ec9ff;
+  backdrop-filter: blur(22px) saturate(112%);
+  -webkit-backdrop-filter: blur(22px) saturate(112%);
 }
 .sidebar-header {
   height: 74px;
@@ -308,7 +314,7 @@ svg {
   color: var(--muted);
 }
 :root[data-theme="dark"] .search-box {
-  background: rgba(10, 20, 37, 0.36);
+  background: rgba(37, 40, 48, 0.7);
 }
 .search-box input {
   background: transparent;
@@ -354,8 +360,8 @@ svg {
   background: var(--control);
 }
 :root[data-theme="dark"] .sidebar-tabs button[aria-current="page"] {
-  background: #243b62;
-  color: #c7daff;
+  background: rgba(99, 129, 177, 0.18);
+  color: #a6d5ff;
 }
 .chat-list {
   overflow-y: auto;
@@ -388,6 +394,9 @@ svg {
 .chat-row.selected {
   background: var(--chat);
   z-index: 1;
+}
+:root[data-theme="dark"] .chat-row.selected .chat-row-content strong {
+  color: #b8ddff;
 }
 .chat-row.selected::before,
 .chat-row.selected::after {
@@ -496,6 +505,31 @@ svg {
 .avatar-4 {
   background: #f2dbce;
   color: #844e3b;
+}
+:root[data-theme="dark"] .avatar {
+  background: #283953;
+  color: #c5ddff;
+  border-color: rgba(198, 210, 232, 0.12);
+}
+:root[data-theme="dark"] .avatar-1 {
+  background: #373047;
+  color: #e0d2f8;
+}
+:root[data-theme="dark"] .avatar-2 {
+  background: #253d49;
+  color: #c2e8f8;
+}
+:root[data-theme="dark"] .avatar-3 {
+  background: #293d36;
+  color: #bce4cb;
+}
+:root[data-theme="dark"] .avatar-4 {
+  background: #45362f;
+  color: #f6d5c2;
+}
+:root[data-theme="dark"] .avatar i,
+:root[data-theme="dark"] .status-dot.active {
+  background: #55c18e;
 }
 .avatar-large {
   width: 72px;
@@ -884,6 +918,10 @@ svg {
   overflow: hidden;
   box-shadow: 0 7px 22px rgba(29, 55, 105, 0.07);
 }
+:root[data-theme="dark"] .composer {
+  box-shadow: none;
+  border-color: rgba(198, 210, 232, 0.18);
+}
 .composer textarea {
   display: block;
   width: 100%;
@@ -901,6 +939,9 @@ svg {
 }
 .composer:focus-within {
   border-color: rgba(34, 119, 255, 0.6);
+}
+:root[data-theme="dark"] .composer:focus-within {
+  border-color: #558be8;
 }
 .composer-toolbar {
   display: flex;
@@ -954,6 +995,15 @@ svg {
 .send:disabled {
   opacity: 0.52;
   filter: saturate(0.55);
+}
+:root[data-theme="dark"] .send {
+  color: #082137;
+  background: radial-gradient(ellipse at 48% 52%, #38b9fb 0%, #4bc7f9 42%, #8bdaff 82%, #b5e6ff 100%);
+  box-shadow: inset 0 0 8px rgba(212, 241, 255, 0.45), 0 3px 12px rgba(34, 119, 255, 0.26);
+}
+:root[data-theme="dark"] .send:disabled {
+  opacity: 0.6;
+  box-shadow: none;
 }
 .composer-caption {
   font-size: 10px;
@@ -1052,6 +1102,12 @@ svg {
 .dialog::backdrop {
   background: rgba(9, 25, 60, 0.28);
   backdrop-filter: blur(5px);
+}
+:root[data-theme="dark"] .dialog {
+  box-shadow: var(--shadow);
+}
+:root[data-theme="dark"] .dialog::backdrop {
+  background: rgba(0, 0, 0, 0.56);
 }
 .dialog-inner {
   padding: 22px 24px 25px;
@@ -1444,7 +1500,9 @@ button.setting-row:hover {
     background: #e3e7fc;
   }
   :root[data-theme="dark"] .sidebar {
-    background: #172238;
+    background: #181a20;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .dialog::backdrop {
     backdrop-filter: none;

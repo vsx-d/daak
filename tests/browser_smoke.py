@@ -1,5 +1,6 @@
 """Local Chromium integration; no public signaling service is required."""
 import os
+import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -19,6 +20,14 @@ def connect(page, code):
 def send(page, value):
     page.get_by_role('textbox', name='Write a message').fill(value)
     page.get_by_role('button', name='Send message').click()
+
+def contrast(fg, bg):
+    def luminance(color):
+        channels=[int(v)/255 for v in re.findall(r'\d+', color)[:3]]
+        linear=[v/12.92 if v <= 0.04045 else ((v+0.055)/1.055)**2.4 for v in channels]
+        return sum(v*w for v,w in zip(linear,[0.2126,0.7152,0.0722]))
+    hi,lo=sorted([luminance(fg),luminance(bg)],reverse=True)
+    return (hi+0.05)/(lo+0.05)
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, executable_path=os.environ.get('CHROMIUM_PATH'), args=['--no-sandbox'])
@@ -49,6 +58,18 @@ with sync_playwright() as p:
     assert a.locator('.ambient-field').evaluate("el => getComputedStyle(el, '::before').animationName")=='none'
     a.screenshot(path=str(shots/'empty-light-reduced.png'))
     a.emulate_media(reduced_motion='no-preference')
+    a.get_by_role('button',name='Settings',exact=True).click()
+    a.get_by_role('button',name='Theme Light').click()
+    a.screenshot(path=str(shots/'dark-settings.png'))
+    a.get_by_role('button',name='Close',exact=True).click()
+    expect(a.locator('html')).to_have_attribute('data-theme','dark')
+    assert a.locator('.chat-region').evaluate('(el) => getComputedStyle(el).backgroundColor')=='rgb(16, 17, 22)'
+    assert a.locator('.sidebar').evaluate("el => getComputedStyle(el).backgroundImage").startswith('linear-gradient')
+    assert a.locator('meta[name=theme-color]').get_attribute('content')=='#101116'
+    a.screenshot(path=str(shots/'empty-dark.png'))
+    a.get_by_role('button',name='Settings',exact=True).click()
+    a.get_by_role('button',name='Theme Dark').click()
+    a.get_by_role('button',name='Close',exact=True).click()
     bcode=get_code(b); ccode=get_code(c)
     connect(a,bcode)
     expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=15000)
@@ -84,7 +105,12 @@ with sync_playwright() as p:
     a.get_by_role('button',name='Settings',exact=True).click()
     a.get_by_role('button',name='Theme Light').click()
     a.get_by_role('button',name='Close',exact=True).click()
+    for selector in ['.message-row.in .message-bubble','.message-row.out .message-bubble','.composer']:
+        fg,bg=a.locator(selector).first.evaluate('el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]')
+        assert contrast(fg,bg)>=4.5,(selector,fg,bg)
+    a.get_by_role('textbox',name='Write a message').fill('See you soon!')
     a.screenshot(path=str(shots/'dark.png'))
+    a.get_by_role('textbox',name='Write a message').fill('')
     a.set_viewport_size({'width':390,'height':844})
     expect(a.locator('.ambient-field')).to_be_hidden()
     a.screenshot(path=str(shots/'mobile.png'))
