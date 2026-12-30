@@ -51,8 +51,10 @@ with sync_playwright() as p:
                 expect(page.locator(".onboarding-overlay")).to_have_count(0)
         else:
             page.get_by_role("button",name="My identity").click()
-            page.get_by_label("Username",exact=True).fill(["Alice","Bob","Charlie"][i])
-            page.get_by_role("button",name="Save profile").click()
+            page.get_by_role("button",name="Edit username on card").click()
+            page.get_by_label("Edit username",exact=True).fill(["Alice","Bob","Charlie"][i])
+            page.get_by_role("button",name="Save username").click()
+            page.get_by_role("button",name="Close",exact=True).click()
         expect(page.get_by_role('heading',name='Good to see you.')).to_be_visible()
     a,b,c=pages
     a.bring_to_front()
@@ -72,7 +74,7 @@ with sync_playwright() as p:
     assert a.locator('.identity-row').bounding_box()['y']<a.locator('.network-state').bounding_box()['y']
     code_before=get_code(a)
     a.get_by_role('button',name='Share identity QR code').click()
-    expect(a.get_by_role('heading',name='Share identity')).to_be_visible()
+    expect(a.get_by_role('dialog',name='My identity')).to_be_visible()
     expect(a.get_by_alt_text('Your permanent contact QR code')).to_be_visible()
     expect(a.get_by_role('button',name='Use permanent identity')).to_be_enabled()
     qr=a.get_by_alt_text('Your permanent contact QR code').get_attribute('src')
@@ -154,7 +156,7 @@ with sync_playwright() as p:
     a.set_viewport_size({'width':390,'height':844})
     expect(a.locator('.ambient-field')).to_be_hidden()
     a.screenshot(path=str(shots/'mobile.png'))
-    a.get_by_role('button',name='Back to chats').click()
+    a.go_back()
     expect(a.locator('.ambient-field')).to_be_visible()
     expect(a.locator('.chat-row')).to_have_count(2)
     a.screenshot(path=str(shots/'mobile-list.png'))
@@ -208,7 +210,7 @@ with sync_playwright() as p:
     expect(r.locator('.launch-mark')).to_have_count(0)
     r.get_by_role('button',name='Share identity QR code').click()
     expect(r.get_by_alt_text('Your permanent contact QR code')).to_be_visible()
-    assert r.locator('.share-dialog').evaluate('el=>getComputedStyle(el).animationName')=='none'
+    assert r.locator('.identity-float').evaluate('el=>getComputedStyle(el).animationName')=='none'
     reduced.close()
     assert not errors,errors
     print('PASS: full viewport, animated mesh, reduced motion, consent, concurrent local sessions, isolated chats, binary transfer, theme/mobile, local history on disconnect, direct QR, bottom action, fullscreen launch and reduced motion')

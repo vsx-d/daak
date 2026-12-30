@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type CSSProperties,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
   ArrowLeft,
@@ -44,6 +45,7 @@ import {
   Pencil,
   Share,
 } from "lucide-react";
+import { contactCardImage } from "./contact-share";
 import { parseContactCard, shortId } from "./engine/contact-card";
 import { getImage } from "./engine/local-data";
 import { rasterImage } from "./engine/images";
@@ -153,11 +155,13 @@ function Modal({
   children,
   onClose,
   className = "",
+  bare = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   className?: string;
+  bare?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -181,6 +185,7 @@ function Modal({
   return (
     <dialog
       ref={ref}
+      aria-label={title}
       className={`dialog ${className}`}
       onCancel={(e) => {
         e.preventDefault();
@@ -191,8 +196,8 @@ function Modal({
       }}
     >
       <div className="dialog-inner">
-        <header>
-          <h2>{title}</h2>
+        <header className={bare ? "slab-dialog-header" : undefined}>
+          <h2 className={bare ? "slab-screenreader" : undefined}>{title}</h2>
           <IconButton label="Close" onClick={dismiss}>
             <X size={19} />
           </IconButton>
@@ -590,8 +595,8 @@ function Chat({
         }}
       >
         {session?.state === "incoming" ? (
-          <div className="chat-state">
-            <IdentityCard profile={{name:session.profileName||session.name,avatar:session.avatar}} id={session.remoteId} verified={session.verified}/>
+          <div className="chat-state request-slab floating-glass">
+            <div className="request-profile"><Avatar name={session.profileName||session.name} image={session.avatar} large/><strong>{session.profileName||session.name}</strong><MiniBrand/></div>
             <h2>Connection request</h2>
             <p><strong>{session.profileName || session.name}</strong> wants to connect.</p>
             <p>
@@ -743,114 +748,12 @@ function Chat({
   );
 }
 
-function IdentityCard({profile,qr,id,verified,signed,actions,onSwipe,editPhoto,editName}:{profile:{name:string;avatar?:string};qr?:string;id?:string;verified?:boolean;signed?:boolean;actions?:ReactNode;onSwipe?:()=>void;editPhoto?:()=>void;editName?:()=>void}){
-  const touch=useRef<number|null>(null);
-  return <div className={`identity-card glass-slab ${qr!==undefined?"qr-side":""}`} onTouchStart={e=>{touch.current=e.touches[0].clientX;}} onTouchEnd={e=>{if(touch.current!==null&&Math.abs(e.changedTouches[0].clientX-touch.current)>48)onSwipe?.();touch.current=null;}}>
-    <div className="identity-card-head"><span className="slab-avatar"><Avatar name={profile.name} image={profile.avatar} large/>{editPhoto&&<IconButton className="slab-pencil" label="Edit profile picture" onClick={editPhoto}><Pencil size={12}/></IconButton>}</span><div><strong>{profile.name}{editName&&<IconButton className="name-pencil" label="Edit username on card" onClick={editName}><Pencil size={13}/></IconButton>}</strong><small>{id?shortId(id):"Daak identity"}</small></div>{actions??<img className="card-mark" src={import.meta.env.BASE_URL+"favicon.svg"} alt=""/>}</div>
-    {qr!==undefined?<div className="qr-wrap">{qr?<img className="qr-reveal" alt="Your permanent contact QR code" src={qr}/>:<span className="spinner" role="status" aria-label="Preparing QR code"/>}</div>:<div className="slab-finish"><img src={import.meta.env.BASE_URL+"favicon.svg"} alt=""/><small>{verified?"Verified permanent identity":signed?"Signed contact card":id?.startsWith("vchat-")?"Temporary identity":"Permanent contact"}</small></div>}
+function IdentityCard({profile,qr,id,signed}:{profile:{name:string;avatar?:string};qr?:string;id?:string;signed?:boolean}){
+  return <div className={`identity-card glass-slab ${qr!==undefined?"qr-side":""}`}>
+    <div className="identity-card-head"><Avatar name={profile.name} image={profile.avatar} large/><div><strong>{profile.name}</strong>{id&&<small>{shortId(id)}</small>}</div><MiniBrand/></div>
+    {qr!==undefined?<div className="qr-wrap">{qr?<img className="qr-reveal" alt="Your permanent contact QR code" src={qr}/>:<span className="spinner" role="status" aria-label="Preparing QR code"/>}</div>:<div className="slab-finish"><small>{signed?"Signed contact card":"Contact card"}</small></div>}
   </div>;
 }
-function ShareDialog({ onClose }: { onClose: () => void }) {
-  const { profile, identity, sessions } = useApp((s) => s.snapshot);
-  const [link, setLink] = useState("");
-  const [id,setId]=useState("");
-  const [qr, setQr] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const active = sessions.some((s) => !["closed", "failed"].includes(s.state));
-  useEffect(() => {
-    let cancelled = false;
-    setError("");
-    void (async () => {
-      try {
-        const pub = await engine.sharePublicKey();
-        const url = await engine.shareContactLink();
-        const image = await makeQr(url);
-        const identityId=await identityProtocol.idFor(pub);
-        if (!cancelled) {
-          setLink(url);
-          setId(identityId);
-          setQr(image);
-        }
-      } catch (e) {
-        if (!cancelled)
-          setError((e as Error).message || "Unable to prepare your QR code.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt,profile.name]);
-  return (
-    <Modal title="Share identity" onClose={onClose} className="share-dialog">
-      {error && !qr ? (
-        <div className="error" role="alert">
-          {error}
-          <button
-            className="secondary full"
-            onClick={() => setAttempt((i) => i + 1)}
-          >
-            Try again
-          </button>
-        </div>
-      ) : (
-        <IdentityCard profile={profile} qr={qr} id={id} />
-      )}
-      <p className="field-help">
-        Scan to save your contact. Link holders can preview your photo while you’re online. Your private key stays here.
-      </p>
-      <button
-        className="primary full"
-        disabled={!link}
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(link);
-            setCopied(true);
-          } catch {
-            setError("Could not copy the contact link.");
-          }
-        }}
-      >
-        {copied ? <Check size={16} /> : <Copy size={16} />}{" "}
-        {copied ? "Copied" : "Copy contact link"}
-      </button>
-      {identity.mode !== "permanent" && (
-        <>
-          <p className="field-help">
-            {active
-              ? "Your temporary chats stay connected. End them before going online with this permanent identity."
-              : "You are using a temporary code. Go online with your permanent identity to receive requests from this contact card."}
-          </p>
-          <button
-            className="secondary full"
-            disabled={busy || active || !link}
-            onClick={async () => {
-              setBusy(true);
-              setError("");
-              try {
-                await engine.setMode("permanent");
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {busy ? "Switching…" : "Use permanent identity"}
-          </button>
-        </>
-      )}
-      {error && qr && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-    </Modal>
-  );
-}
-
 function ConnectDialog({
   onClose,
   onSelected,
@@ -967,7 +870,7 @@ function ConnectDialog({
         </>
       ) : (
         <>
-          <IdentityCard profile={profile} qr={qr} id={identity.id} />
+          <IdentityCard profile={profile} qr={qr} />
           <p className="field-help">
             Your public contact link lets others save you as a contact. Your
             private key remains on this browser.
@@ -1115,6 +1018,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             aria-label="Private notifications"
           />
         </button>
+        {notifications && <button className="setting-row" onClick={()=>void engine.testNotification().then(()=>setError("Test notification sent.")).catch(e=>setError(e.message))}><MessageCircle size={19}/><span>Test notification<small>Check this device’s notification settings</small></span><ChevronRight size={17}/></button>}
         <button className="setting-row" onClick={()=>{try{engine.setReadReceipts(!receipts);setReceipts(!receipts);}catch{setError("Could not save preference.");}}}><MessageCircle size={20}/><span>Read receipts<small>Show Seen when you view a message</small></span><span role="switch" aria-label="Read receipts" aria-checked={receipts} className={`switch ${receipts?"on":""}`}/></button>
         <div className="setting-row">
           <LockKeyhole size={20} />
@@ -1246,7 +1150,22 @@ function DetailsDialog({
   const name = session?.name || contact?.name || "Contact";
   return (
     <Modal title="Conversation details" onClose={onClose}>
-      <IdentityCard profile={{name:session?.profileName||contact?.profileName||name,avatar:session?.avatar??contact?.avatar}} id={session?.remoteId??contact?.id} verified={session?.verified}/>
+      <div className="profile">
+        <Avatar
+          name={name}
+          image={session?.avatar ?? contact?.avatar}
+          large
+          online={session?.state === "connected"}
+        />
+        <h2>{name}</h2>
+        <p>{session ? stateLabels[session.state] : "Saved contact"}</p>
+        {(session?.profileName ?? contact?.profileName) &&
+          (session?.profileName ?? contact?.profileName) !== name && (
+            <small>
+              Username: {session?.profileName ?? contact?.profileName}
+            </small>
+          )}
+      </div>
       <div className="detail-list">
         <div>
           <span>Identity</span>
@@ -1434,29 +1353,117 @@ function Onboarding({
     </div>
   );
 }
-function ProfileDialog({onClose,onShare}:{onClose:()=>void;onShare:()=>void}){
-  const profile=useApp(s=>s.snapshot.profile);
-  const [name,setName]=useState(profile.name),[avatar,setAvatar]=useState(profile.avatar),[error,setError]=useState(""),[file,setFile]=useState<File>(),[flipped,setFlipped]=useState(false),[id,setId]=useState(""),[qr,setQr]=useState(""),[link,setLink]=useState("");
-  const nameInput=useRef<HTMLInputElement>(null),photoInput=useRef<HTMLInputElement>(null);
-  useEffect(()=>{let active=true;void engine.sharePublicKey().then(identityProtocol.idFor).then(v=>{if(active)setId(v);}).catch(()=>{});return()=>{active=false;};},[]);
-  async function flip(){
-    if(flipped){setFlipped(false);return;}
-    try{engine.setProfile(name,avatar);setFlipped(true);const url=await engine.shareContactLink();setLink(url);setQr(await makeQr(url));}catch(e){setError((e as Error).message);}
+function MiniBrand() {
+  return <span className="mini-brand"><img src={import.meta.env.BASE_URL+"favicon.svg"} alt=""/><span>daak<span className="wordmark-dot">.</span></span></span>;
+}
+
+function ProfileDialog({onClose,qrSide,onFaceChange}:{onClose:()=>void;qrSide:boolean;onFaceChange:(qr:boolean)=>void}){
+  const {profile, identity, sessions}=useApp(s=>s.snapshot);
+  const [name,setName]=useState(profile.name),[editing,setEditing]=useState(false),[error,setError]=useState(""),[file,setFile]=useState<File>();
+  const [qr,setQr]=useState(""),[link,setLink]=useState(""),[shareFile,setShareFile]=useState<File>(),[shareMenu,setShareMenu]=useState(false),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
+  const [offset,setOffset]=useState(0),[dragging,setDragging]=useState(false);
+  const [heights,setHeights]=useState({front:245,back:415,width:340});
+  const swipeRef=useRef<HTMLDivElement>(null);
+  const drag=useRef<{x:number;y:number;at:number;active:boolean}|null>(null);
+  const photoInput=useRef<HTMLInputElement>(null),nameInput=useRef<HTMLInputElement>(null);
+  const active=sessions.some(s=>!["closed","failed"].includes(s.state));
+  const permanent=identity.mode==="permanent";
+  useEffect(()=>{
+    let cancelled=false;
+    setLink("");setQr("");setShareFile(undefined);
+    void (async()=>{
+      try{
+        const url=await engine.shareContactLink();
+        const image=await makeQr(url);
+        if(cancelled)return;
+        setLink(url);setQr(image);
+        const card=await contactCardImage(profile.name,profile.avatar,image);
+        if(!cancelled)setShareFile(card);
+      }catch(e){if(!cancelled)setError((e as Error).message||"Could not prepare the contact card.");}
+    })();
+    return()=>{cancelled=true;};
+  },[profile.name,profile.avatar,attempt]);
+  useEffect(()=>{
+    const el=swipeRef.current;if(!el)return;
+    const front=el.querySelector<HTMLElement>(".identity-front"),back=el.querySelector<HTMLElement>(".identity-reverse");
+    if(!front||!back)return;
+    const measure=()=>setHeights({front:front.offsetHeight,back:back.offsetHeight,width:el.clientWidth});
+    const observer=new ResizeObserver(measure);observer.observe(front);observer.observe(back);measure();
+    return()=>observer.disconnect();
+  },[]);
+  useEffect(()=>{if(editing){nameInput.current?.focus();nameInput.current?.select();}},[editing]);
+  useEffect(()=>{setShareMenu(false);setError("");},[qrSide]);
+  function saveName(){
+    try{engine.setProfile(name,profile.avatar);setEditing(false);setError("");}catch(e){setError((e as Error).message);}
   }
-  return <Modal title="My identity" onClose={onClose}>
-    <form onSubmit={e=>{e.preventDefault();try{engine.setProfile(name,avatar);onClose();}catch(e){setError((e as Error).message);}}}>
-      <div className="identity-preview">
-        <IdentityCard key={String(flipped)} profile={{name,avatar}} id={id} qr={flipped?qr:undefined} editPhoto={!flipped?()=>photoInput.current?.click():undefined} editName={!flipped?()=>nameInput.current?.focus():undefined} onSwipe={()=>void flip()} actions={<IconButton label={flipped?"Back to identity":"Share identity"} onClick={()=>void flip()}>{flipped?<ArrowLeft size={19}/>:<Share size={19}/>}</IconButton>}/>
+  function face(value:boolean){
+    if(editing||file)return;
+    setOffset(0);setDragging(false);onFaceChange(value);
+  }
+  function move(e:ReactPointerEvent<HTMLDivElement>){
+    const d=drag.current;if(!d)return;
+    const dx=e.clientX-d.x,dy=e.clientY-d.y;
+    if(!d.active){
+      if(Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){drag.current=null;return;}
+      if(Math.abs(dx)<8||Math.abs(dx)<Math.abs(dy))return;
+      d.active=true;e.currentTarget.setPointerCapture(e.pointerId);setDragging(true);
+    }
+    setOffset(qrSide?Math.max(0,Math.min(e.currentTarget.clientWidth,dx)):Math.min(0,Math.max(-e.currentTarget.clientWidth,dx)));
+  }
+  function end(e:ReactPointerEvent<HTMLDivElement>,cancel=false){
+    const d=drag.current;drag.current=null;
+    if(!cancel&&d?.active){
+      const dx=e.clientX-d.x;
+      if((Math.abs(dx)>Math.min(90,e.currentTarget.clientWidth*.23)||(Math.abs(dx)>25&&Math.abs(dx)/(performance.now()-d.at)>.45))&& (qrSide?dx>0:dx<0))face(!qrSide);
+    }
+    setOffset(0);setDragging(false);
+  }
+  async function share(){
+    if(!link||!shareFile)return;
+    const data={title:profile.name+" on Daak",text:"Connect with me on Daak",url:link,files:[shareFile]};
+    try{
+      if(navigator.share&&navigator.canShare?.(data)){await navigator.share(data);return;}
+    }catch(e){if((e as Error).name==="AbortError")return;}
+    setShareMenu(true);
+  }
+  async function copy(){
+    try{await navigator.clipboard.writeText(link);setError("Contact link copied.");}catch{setError("Could not copy the link.");}
+  }
+  function download(){
+    if(!shareFile)return;
+    const url=URL.createObjectURL(shareFile),a=document.createElement("a");a.href=url;a.download=shareFile.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+  }
+  const profileHeader=(editable:boolean)=><div className="identity-deck-head">
+    <span className="slab-avatar"><Avatar name={profile.name} image={profile.avatar} large/>{editable&&<IconButton className="slab-pencil" label="Edit profile picture" onClick={()=>photoInput.current?.click()}><Pencil size={13}/></IconButton>}</span>
+    <div className="identity-deck-name">{editable&&editing?<form className="inline-name-form" onSubmit={e=>{e.preventDefault();saveName();}}><input ref={nameInput} aria-label="Edit username" value={name} maxLength={48} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setEditing(false);setName(profile.name);}}} required/><IconButton label="Save username" onClick={saveName}><Check size={18}/></IconButton></form>:<strong>{profile.name}{editable&&<IconButton className="name-pencil" label="Edit username on card" onClick={()=>{setName(profile.name);setEditing(true);}}><Pencil size={14}/></IconButton>}</strong>}</div>
+  </div>;
+  return <Modal title="My identity" onClose={onClose} className="identity-float floating-glass" bare>
+    <div className="identity-preview identity-deck">
+      <div className="identity-tools">
+        {qrSide&&<IconButton label="Back to identity" onClick={()=>face(false)}><ArrowLeft size={20}/></IconButton>}
+        <IconButton label="Share contact card" disabled={!shareFile} onClick={()=>void share()}><Share size={19}/></IconButton>
       </div>
-      <div className="card-pagination"><button type="button" aria-pressed={!flipped} onClick={()=>setFlipped(false)}>Identity</button><button type="button" aria-pressed={flipped} onClick={()=>{if(!flipped)void flip();}}>QR code</button></div>
-      {!flipped?<><div className="profile-edit-row"><label className="field-label" htmlFor="profile-name">Username</label><IconButton label="Edit username" onClick={()=>nameInput.current?.focus()}><Pencil size={15}/></IconButton></div>
-      <input ref={nameInput} id="profile-name" value={name} onChange={e=>setName(e.target.value)} maxLength={48} required/>
-      <div className="profile-edit-row"><button type="button" className="secondary" onClick={()=>photoInput.current?.click()}><Pencil size={15}/> Change photo</button>{avatar&&<button type="button" className="text-button" onClick={()=>setAvatar(undefined)}>Remove photo</button>}</div>
+      <div ref={swipeRef} className={`identity-swipe ${dragging?"dragging":""}`} style={{height:(qrSide?heights.back:heights.front)+(qrSide?heights.front-heights.back:heights.back-heights.front)*Math.min(1,Math.abs(offset)/Math.max(1,heights.width))}} onPointerDown={e=>{if(editing||file||e.button!==0||(e.target as HTMLElement).closest("button,input,form"))return;drag.current={x:e.clientX,y:e.clientY,at:performance.now(),active:false};}} onPointerMove={move} onPointerUp={e=>end(e)} onPointerCancel={e=>end(e,true)} onLostPointerCapture={e=>{if(e.target===e.currentTarget){drag.current=null;setOffset(0);setDragging(false);}}}>
+        <div className={`identity-track ${dragging?"dragging":""}`} style={{transform:`translateX(calc(${qrSide?"-50%":"0%"} + ${offset}px))`}}>
+          <div className="identity-face identity-front" inert={qrSide} aria-hidden={qrSide}>
+            {profileHeader(true)}
+            <div className="identity-front-brand"><MiniBrand/></div>
+            {profile.avatar&&<button type="button" className="text-button remove-card-photo" onClick={()=>{try{engine.setProfile(profile.name);setError("");}catch(e){setError((e as Error).message);}}}>Remove photo</button>}
+          </div>
+          <div className="identity-face identity-reverse" inert={!qrSide} aria-hidden={!qrSide}>
+            {profileHeader(false)}
+            <div className="qr-wrap">{qr?<img alt="Your permanent contact QR code" draggable={false} src={qr}/>:<span className="spinner" role="status" aria-label="Preparing QR code"/>}</div>
+            <MiniBrand/>
+          </div>
+        </div>
+      </div>
       <input ref={photoInput} className="visually-hidden-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={e=>{setFile(e.target.files?.[0]);e.target.value="";}}/>
-      {file&&<Suspense fallback={<p>Opening image…</p>}><ProfileCrop file={file} onCancel={()=>setFile(undefined)} onApply={image=>{setAvatar(image);setFile(undefined);}}/></Suspense>}
-      <button className="primary full" type="submit" disabled={!name.trim()||!!file}>Save profile</button></>:<><p className="field-help">Share your signed username and public identity. Your photo can be previewed by someone holding this signed link while you’re online.</p><button className="primary full" type="button" disabled={!link} onClick={async()=>{try{await navigator.clipboard.writeText(link);setError("Contact link copied.");}catch{setError("Could not copy contact link.");}}}><Copy size={16}/> Copy contact link</button><button type="button" className="secondary full" onClick={onShare}><QrCode size={16}/> Connection options</button></>}
-      {error&&<p role="status" className="field-help">{error}</p>}
-    </form>
+      {file&&<div className="slab-extra"><Suspense fallback={<p>Opening image…</p>}><ProfileCrop file={file} onCancel={()=>setFile(undefined)} onApply={image=>{try{engine.setProfile(profile.name,image);setFile(undefined);setError("");}catch(e){setError((e as Error).message);}}}/></Suspense></div>}
+      <div className="card-pagination"><button type="button" disabled={editing||!!file} aria-pressed={!qrSide} onClick={()=>face(false)}>Identity</button><button type="button" disabled={editing||!!file} aria-pressed={qrSide} onClick={()=>face(true)}>QR code</button></div>
+      {qrSide&&!permanent&&<button className="card-online text-button" disabled={busy||active||!link} title={active?"End temporary chats before making your permanent identity reachable.":"Go online with this permanent identity to receive connections."} onClick={async()=>{setBusy(true);try{await engine.setMode("permanent");}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{busy?"Switching…":"Use permanent identity"}</button>}
+      {shareMenu&&<div className="slab-extra share-fallback"><p>Share both the link and card image using your preferred app.</p><div className="button-row"><button className="secondary" onClick={()=>void copy()}><Copy size={15}/> Copy contact link</button><button className="secondary" onClick={download}><Download size={15}/> Save card image</button></div>{navigator.share&&<button className="text-button" onClick={()=>void navigator.share({title:profile.name+" on Daak",url:link}).catch(()=>{})}>Share link only</button>}<button className="text-button" onClick={()=>setShareMenu(false)}>Done</button></div>}
+      {error&&<p role="status" className="slab-status">{error}{!qr&&<button className="text-button" onClick={()=>setAttempt(i=>i+1)}>Try again</button>}</p>}
+    </div>
   </Modal>;
 }
 
@@ -1476,6 +1483,56 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [removePending, setRemovePending] = useState(false);
   const [launching, setLaunching] = useState(false);
+  type Route = {view:typeof view; selected:string|null; mobileChat:boolean; dialog:DialogKind; importValue:string; initialCode:string; removePending:boolean};
+  const route:Route={view,selected,mobileChat,dialog,importValue:dialog==="add"?importValue:"",initialCode:dialog==="connect"?initialCode:"",removePending};
+  const routeKey=JSON.stringify(route);
+  const lastRoute=useRef<Route|null>(null);
+  const restoring=useRef(false);
+  useEffect(()=>{
+    const state=history.state;
+    const home:Route={view:"chats",selected:null,mobileChat:false,dialog:null,importValue:"",initialCode:"",removePending:false};
+    // A reload starts on the list, preserving external contact links.
+    history.replaceState({...state,daakRoute:home,daakTrail:[]},"");
+    lastRoute.current=home;
+    const pop=(e:PopStateEvent)=>{
+      const r=e.state?.daakRoute as Route|undefined;
+      if(!r)return;
+      restoring.current=true;lastRoute.current=r;
+      useApp.setState({view:r.view,selected:r.selected,mobileChat:r.mobileChat});
+      setDialog(r.dialog);setImportValue(r.importValue);setInitialCode(r.initialCode);setRemovePending(r.removePending);
+    };
+    window.addEventListener("popstate",pop);
+    return()=>window.removeEventListener("popstate",pop);
+  },[]);
+  useEffect(()=>{
+    const previous=lastRoute.current;
+    if(!previous||JSON.stringify(previous)===routeKey){restoring.current=false;return;}
+    if(restoring.current){restoring.current=false;return;}
+    const trail=(history.state?.daakTrail??[]) as Route[];
+    const same=(a:Route,b:Route)=>a.view===b.view&&a.selected===b.selected&&a.mobileChat===b.mobileChat&&a.dialog===b.dialog&&a.removePending===b.removePending;
+    const closes=!!(previous.dialog||previous.removePending)&&!route.dialog&&!route.removePending;
+    const backToList=!route.dialog&&!route.removePending&&!route.mobileChat;
+    const matches=(r:Route)=>same(r,route)||(backToList&&!r.dialog&&!r.removePending&&!r.mobileChat&&r.view===route.view);
+    lastRoute.current=route;
+    // Closing a two-sided card skips its other face; Back still traverses each face.
+    const returnIndex=closes ? trail.map(matches).lastIndexOf(true) : (trail.length&&matches(trail[trail.length-1])?trail.length-1:-1);
+    if(returnIndex>=0){history.go(returnIndex-trail.length);return;}
+    const replaced=closes&&route.mobileChat&&(route.selected!==previous.selected||!previous.mobileChat);
+    if(replaced)history.replaceState({daakRoute:route,daakTrail:trail},"",location.pathname+location.search);
+    else history.pushState({daakRoute:route,daakTrail:[...trail,previous]},"",location.pathname+location.search);
+  },[routeKey]);
+  useEffect(()=>{
+    const handler=(e:MessageEvent)=>{
+      if(e.data?.type!=="daak-notification")return;
+      const id=e.data.session;
+      if(typeof id==="string"&&useApp.getState().snapshot.sessions.some(s=>s.id===id)){
+        setDialog(null);useApp.getState().setView("chats");useApp.getState().select(id);
+      }
+    };
+    navigator.serviceWorker?.addEventListener("message",handler);
+    return()=>navigator.serviceWorker?.removeEventListener("message",handler);
+  },[]);
+
   const session =
     snap.sessions.find((s) => s.id === selected) ??
     snap.sessions.find((s) => s.remoteId === selected);
@@ -1515,6 +1572,7 @@ export function App() {
       if (location.hash.startsWith("#contact=")) {
         setImportValue(location.hash);
         setDialog("add");
+        history.replaceState(history.state, "", location.pathname + location.search);
       }
     };
     read();
@@ -1545,10 +1603,19 @@ export function App() {
     setDialog("add");
   };
   const close = () => {
+    const current=useApp.getState();
+    const trail=(history.state?.daakTrail??[]) as Route[];
+    const index=trail.map(r=>!r.dialog&&!r.removePending&&r.view===current.view&&
+      r.mobileChat===current.mobileChat&&(!r.mobileChat||r.selected===current.selected)).lastIndexOf(true);
+    // Keep the closing dialog mounted until popstate, so an immediately
+    // following tap cannot race the asynchronous history traversal.
+    if(index>=0&&(history.state?.daakRoute?.dialog||history.state?.daakRoute?.removePending)){
+      history.go(index-trail.length);return;
+    }
     setDialog(null);
     setRemovePending(false);
     if (location.hash.startsWith("#contact="))
-      history.replaceState(null, "", location.pathname + location.search);
+      history.replaceState(history.state, "", location.pathname + location.search);
   };
   const openSession = async () => {
     setError("");
@@ -1640,6 +1707,7 @@ export function App() {
               </button>
             </nav>
           </div>
+          <div className="sidebar-list-region">
           <div
             key={view}
             className="chat-list"
@@ -1749,6 +1817,7 @@ export function App() {
             >
               <Plus size={20} />
             </button>
+          </div>
           </div>
           <footer className="sidebar-footer">
             <div className="identity-row">
@@ -1865,11 +1934,8 @@ export function App() {
           onFinish={() => setLaunching(false)}
         />
       )}
-      {snap.profile.name && !launching && dialog === "share" && (
-        <ShareDialog onClose={close} />
-      )}
-      {snap.profile.name && !launching && dialog === "profile" && (
-        <ProfileDialog onClose={close} onShare={() => setDialog("share")} />
+      {snap.profile.name && !launching && (dialog === "share" || dialog === "profile") && (
+        <ProfileDialog onClose={close} qrSide={dialog==="share"} onFaceChange={qr=>setDialog(qr?"share":"profile")} />
       )}
       {dialog === "delete" && session && (
         <Modal title="Delete session?" onClose={close}>

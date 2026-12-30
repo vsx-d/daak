@@ -9,3 +9,10 @@ See `docs/UI-DISCUSSION.md` for owner-approved decisions. This is a provisional 
 - Composer: separate input and attachment toolbar, rounded 21px box, 72×40px luminous cyan/sky-blue send pill with upward arrow. Readable disabled state.
 - Interaction: chats-first; explicit pairing and incoming consent; real session status; per-chat in-memory drafts and transcripts. Show no fake calls, assistant or receipt controls.
 - Responsive: desktop split at 681px; smaller viewports navigate list and conversation separately, respecting safe-area insets. Reduced-motion and reduced-transparency alternatives.
+
+## Identity slab refinement
+
+- My identity and direct QR sharing use one translucent floating surface, with the animated gradient extending to its edges. The visible face contains the profile, compact Daak wordmark and controls; no surrounding opaque modal or duplicate edit form. Inline username changes and cropped profile photos save immediately on-device.
+- The shared reverse face contains the QR code in a white, high-contrast scan zone. Horizontal swipe tracks touch movement, with snap-back, button alternatives and reduced-motion support. The share control prepares a PNG of the public QR card and its signed contact URL for the native share sheet; browsers without file sharing offer copy and download inside the card. The QR face retains a compact permanent-mode action only when needed for receiving permanent connections.
+- An incoming connection request and all consent actions sit on one glass slab; the conversation-details (i) panel uses the earlier avatar/name/status layout.
+- The add action floats above the conversation list, independent of list layout. Browser history handles mobile chat navigation, modal close and QR face changes.

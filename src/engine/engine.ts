@@ -60,6 +60,7 @@ type Link = {
   resuming: boolean;
   transport?: "peerjs" | "nostr";
   remoteSaved?: boolean;
+  remoteAutoEligible?: boolean;
   inlineSupported?: boolean;
   seenSent?: Set<string>;
   photo?: {id:string; size:number; mime:string; bytes:Uint8Array; offset:number; timer:ReturnType<typeof setTimeout>};
@@ -572,7 +573,13 @@ export class DaakEngine {
   private persistContacts(next: Contact[]) {
     localStorage.setItem(CONTACTS, JSON.stringify(next));
     this.contacts = next;
-    for (const s of this.live()) if (s.view.state === "connected") this.sendCapabilities(s);
+    for (const s of this.live()) {
+      if (s.view.state === "connected") this.sendCapabilities(s);
+      else if (s.link?.verified && !s.automatic && !s.link.resuming) {
+        try { s.link.owner.send({gl:"daak-trust-v1",eligible:this.canTrust(s.view.remoteId,s.link.remoteHello?.pub)}); } catch { /* disconnected */ }
+        if (s.view.state === "incoming") this.acceptMutual(s, s.link);
+      }
+    }
     this.emit();
     this.refreshPresence();
   }
@@ -624,10 +631,19 @@ export class DaakEngine {
       this.emit();
     }
   }
+  private canTrust(id: string, pub?: string) {
+    return this.identity.mode === "permanent" && !!this.profile.name &&
+      this.contacts.some(c => c.id === id && (!pub || c.pub === pub) && c.autoConnect !== false);
+  }
   private canAuto(id: string) {
-    return this.identity.mode === "permanent" &&
-      !!this.profile.name && !this.autoPaused.has(id) &&
-      this.contacts.some(c => c.id === id && c.autoConnect !== false);
+    return !this.autoPaused.has(id) && this.canTrust(id);
+  }
+  private acceptMutual(s: Session, l: Link) {
+    if (!s.view.incoming || !l.verified || !l.remoteAutoEligible ||
+        !this.canTrust(s.view.remoteId, l.remoteHello?.pub)) return false;
+    s.view.state = "incoming";
+    this.accept(s.view.id);
+    return true;
   }
   private maybeAuto(id: string) {
     const own = this.privateIdentity?.id;
@@ -887,6 +903,19 @@ export class DaakEngine {
       this.finish(existing, "Reconnecting trusted contact.", "closed");
       existing = undefined;
     }
+    // If both peers dial simultaneously, retain the lower-ID caller's link.
+    const collision = !retry && existing && !existing.view.incoming &&
+      ["connecting", "verifying", "pending"].includes(existing.view.state) &&
+      isPermanent(route) && this.privateIdentity;
+    if (collision && route < this.privateIdentity!.id && (!automatic || autoAllowed)) {
+      this.finish(existing!, "Switching to the incoming connection.", "closed");
+      existing = undefined;
+    } else if (collision) {
+      const reject = () => raw.close();
+      raw.on("open", reject);
+      if (raw.open) reject();
+      return;
+    }
     if (
       (automatic && !autoAllowed) ||
       !valid ||
@@ -1051,6 +1080,8 @@ export class DaakEngine {
     });
     raw.on("data", (d) => this.queue(s, link, d));
     raw.on("close", () => {
+      // Process already-received terminal packets before attempting recovery.
+      void link.chain.then(() => {
       if (s.link === link)
         this.transportFailed(
           s,
@@ -1058,17 +1089,18 @@ export class DaakEngine {
             ? "Connection closed."
             : "Could not open a secure data channel. Check both networks and try again.",
         );
+      });
     });
     raw.on("error", () => {
-      if (s.link === link) this.transportFailed(s, "Network connection failed.");
+      void link.chain.then(() => { if (s.link === link) this.transportFailed(s, "Network connection failed."); });
     });
     raw.on("iceStateChanged", (state) => {
-      if (s.link === link && state === "failed") {
+      void link.chain.then(() => { if (s.link === link && state === "failed") {
         this.transportFailed(
           s,
           "No direct or relay network route. Check both networks and try again.",
         );
-      }
+      } });
     });
     if (raw.open) this.opened(s, link);
   }
@@ -1109,7 +1141,7 @@ export class DaakEngine {
       s.view.state = l.resuming ? "reconnecting" : "verifying";
       l.hello = identityProtocol.hello(this.privateIdentity);
       try {
-        l.owner.send(l.hello);
+        l.owner.send({ ...l.hello, autoEligible: this.canTrust(s.view.remoteId, s.expectedPub) });
       } catch {
         this.lost(s, "Identity handshake failed.");
       }
@@ -1156,6 +1188,7 @@ export class DaakEngine {
       this.emit();
       return;
     }
+    if (this.acceptMutual(s, l)) return;
     // Allow the caller's profile to arrive before presenting consent. Older
     // GHOSTLINK clients send no profile and keep the original code fallback.
     setTimeout(() => this.showRequest(s, l), 800);
@@ -1169,7 +1202,7 @@ export class DaakEngine {
       if (s.link === l && s.view.state === "incoming") this.lost(s, "Connection request expired.");
     }, 45000);
     s.view.state = "incoming";
-    this.notify(`${s.view.profileName || s.view.name} sent a connection request.`);
+    this.notify(`${s.view.profileName || s.view.name} sent a connection request.`, s.view.id);
     this.emit();
   }
   private queue(s: Session, l: Link, d: unknown) {
@@ -1218,6 +1251,7 @@ export class DaakEngine {
         )
           throw Error("Invalid hello");
         l.remoteHello = { gl: "id-hello", pub: d.pub, nonce: d.nonce };
+        l.remoteAutoEligible = d.autoEligible === true;
         const proof = await identityProtocol.proof(
           this.privateIdentity,
           l.hello,
@@ -1246,6 +1280,11 @@ export class DaakEngine {
         return;
       }
       throw Error("Unverified peer");
+    }
+    if (packet(d) && d.gl === "daak-trust-v1" && l.verified && !l.resuming && !s.automatic) {
+      l.remoteAutoEligible = d.eligible === true;
+      if (s.view.state === "incoming") this.acceptMutual(s,l);
+      return;
     }
     if (packet(d) && d.gl.startsWith("resume-")) {
       await this.handleResume(s, l, d);
@@ -1278,7 +1317,7 @@ export class DaakEngine {
       return;
     }
     if (s.view.state !== "connected") return;
-    if (packet(d) && d.gl === "daak-away-v1" && l.verified) {
+    if (packet(d) && d.gl === "daak-away-v1" && (l.verified || !isPermanent(s.view.remoteId))) {
       this.finish(s, "Contact left Daak. History stays on this device.", "closed");
       this.presence[s.view.remoteId] = "unknown";
       this.emit();
@@ -1317,7 +1356,7 @@ export class DaakEngine {
         },
       ].slice(-400);
       this.persistHistory();
-      this.notify("New message.");
+      this.notify("New message.", s.view.id);
       this.emit();
     }
   }
@@ -1593,7 +1632,7 @@ export class DaakEngine {
       s,
       "Session ended. History stays on this device.",
       "closed",
-      200,
+      900,
     );
   }
   dismiss(id: string) {
@@ -1799,7 +1838,7 @@ export class DaakEngine {
         await saveImage(s.view.id,id,blob);
         if(!this.canInline(s,l)) {void removeImage(s.view.id,id);return;}
         s.view.messages=[...s.view.messages,{id,text:"Photo",at:Date.now(),direction:"in" as const,image:{size:p.size,mime:p.mime}}].slice(-400);
-        this.persistHistory(); this.sendExtension(s,{gl:"daak-photo-ok-v1",id}); this.notify("New photo."); this.emit();
+        this.persistHistory(); this.sendExtension(s,{gl:"daak-photo-ok-v1",id}); this.notify("New photo.", s.view.id); this.emit();
       } catch { s.view.error="Could not save incoming photo.";this.emit(); }
     }
   }
@@ -1931,7 +1970,7 @@ export class DaakEngine {
         ].slice(-400);
         s.view.typing = false;
         this.persistHistory();
-        this.notify("New message.");
+        this.notify("New message.", s.view.id);
       }
     } else if (d.gl === "daak-history-request-v1") {
       if (
@@ -2064,36 +2103,46 @@ export class DaakEngine {
   async setNotifications(enabled: boolean) {
     if (enabled) {
       if (!("Notification" in window))
-        throw Error("Notifications are not supported.");
+        throw Error("Notifications unavailable. On iPhone or iPad, install Daak to the Home Screen first.");
       if ((await Notification.requestPermission()) !== "granted")
-        throw Error("Notification permission was denied.");
+        throw Error("Allow Daak notifications in your browser and device settings.");
     }
     this.notificationEnabled = enabled;
+    localStorage.setItem("daak.notifications", enabled ? "1" : "0");
+  }
+  async testNotification() {
+    if (!this.notificationEnabled) throw Error("Enable private notifications first.");
+    await this.showNotification("Notifications are working.");
+  }
+  private async showNotification(body: string, session?: string) {
+    if (!("Notification" in window) || Notification.permission !== "granted")
+      throw Error("Notification permission is unavailable.");
+    const options: NotificationOptions = {
+      body, icon: import.meta.env.BASE_URL + "icon-192.png",
+      badge: import.meta.env.BASE_URL + "icon-192.png",
+      tag: session ? "daak-" + session : "daak-notification",
+      data: { session },
+    };
+    if ("serviceWorker" in navigator) {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (registration?.active) {
+        await registration.showNotification("Daak", options);
+        return;
+      }
+    }
+    // Desktop browsers can notify without an active service worker.
     try {
-      localStorage.setItem("daak.notifications", enabled ? "1" : "0");
+      const n = new Notification("Daak", options);
+      n.onclick = () => { window.focus(); n.close(); };
     } catch {
-      /* unavailable */
+      throw Error("Notification service is not ready. Install or reload Daak and try again.");
     }
   }
-  private notify(body: string) {
-    if (
-      !this.notificationEnabled ||
-      !("Notification" in window) ||
-      Notification.permission !== "granted" ||
-      (!document.hidden && document.hasFocus()) ||
-      Date.now() - this.lastNotification < 2000
-    )
-      return;
+  private notify(body: string, session?: string) {
+    if (!this.notificationEnabled || (!document.hidden && document.hasFocus()) ||
+        Date.now() - this.lastNotification < 2000) return;
     this.lastNotification = Date.now();
-    try {
-      const n = new Notification("Daak", { body });
-      n.onclick = () => {
-        window.focus();
-        n.close();
-      };
-    } catch {
-      /* unsupported mobile browser */
-    }
+    void this.showNotification(body, session).catch(() => { /* permission or OS unavailable */ });
   }
   private closePresence() {
     this.presenceGeneration++;
@@ -2318,7 +2367,7 @@ export class DaakEngine {
     for (const s of this.sessions.values()) {
       // Best effort graceful page departure. Unlike End session this does
       // not pause trusted reconnection; abrupt closures use recovery instead.
-      if (s.link?.verified && s.view.state === "connected") {
+      if (s.link?.open && s.view.state === "connected") {
         try { s.link.owner.send({ gl: "daak-away-v1" }); } catch { /* closed */ }
       }
       this.detach(s);
