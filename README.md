@@ -6,7 +6,18 @@ Daak is a planned consumer-friendly peer-to-peer messenger using the communicati
 
 ## Status
 
-Pre-development. Architecture, protocol compatibility and visual direction are being discussed before implementation. GHOSTLINK v3.1 (`23c4d19fe2fe3c601f0919bbed0105e721ea4075`) is the engine reference; its original repository and live application remain independent. Engine reuse is subject to confirming source and vendor licensing terms.
+Development milestone. The `dev` branch contains the independently designed React/TypeScript/Vite/Zustand client and the first multi-session engine extraction. GHOSTLINK v3.1 (`23c4d19fe2fe3c601f0919bbed0105e721ea4075`) is the engine reference; the creator authorized reuse of project code under Daak's MIT license subject to third-party terms. Its original repository and live application remain independent. Not a production or audited release.
+
+## Run the development client
+
+```sh
+npm ci
+npm run dev
+```
+
+For a production build: `npm run build`, then serve `dist/` over localhost or HTTPS. Run `npm test` for protocol checks, and see `tests/browser_smoke.py` for browser integration (requires Playwright Chromium and a running server).
+
+See [UI discussion](docs/UI-DISCUSSION.md), [design system](DESIGN.md), and [engine milestone](docs/ENGINE.md) for scope and constraints. Both peers must be online; chat content is ephemeral. Public signaling and relay availability vary with network conditions.
 
 ## Contributors
 
