@@ -1871,3 +1871,360 @@ button.setting-row:hover {
 :root[data-theme="dark"] .new-button {
   border-color: #b2e2ff55;
 }
+
+/* Daak motion system: feedback, navigation, shared-element launch. */
+:root {
+  --motion-fast: 120ms;
+  --motion-normal: 200ms;
+  --motion-panel: 300ms;
+  --motion-launch: 850ms;
+  --ease-ui: cubic-bezier(0.2, 0.75, 0.2, 1);
+}
+.section-heading {
+  min-height: 38px;
+}
+.footer-create {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.footer-create .network-state {
+  flex: 1;
+  min-width: 0;
+}
+.footer-create .new-button {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+  flex: none;
+  box-shadow:
+    0 5px 18px #0056ff26,
+    inset 0 1px 0 #fff8;
+}
+.identity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.identity-row .my-identity {
+  flex: 1;
+  min-width: 0;
+  border-radius: 12px;
+}
+.identity-row .qr-shortcut {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--control) 55%, transparent);
+  color: var(--ink);
+  border-radius: 12px;
+}
+.identity-row .my-identity:hover {
+  background: color-mix(in srgb, var(--control) 45%, transparent);
+}
+:where(
+  .primary,
+  .secondary,
+  .danger,
+  .icon-button,
+  .new-button,
+  .text-button,
+  .my-identity,
+  .network-state,
+  .sidebar-tabs button,
+  .segmented button,
+  .chat-row,
+  .send,
+  .theme-toggle,
+  .toggle
+) {
+  transition:
+    border-color var(--motion-normal) var(--ease-ui),
+    box-shadow var(--motion-normal) var(--ease-ui),
+    transform var(--motion-fast) var(--ease-ui),
+    opacity var(--motion-normal) var(--ease-ui),
+    filter var(--motion-normal) var(--ease-ui);
+}
+.primary,
+.secondary,
+.danger,
+.icon-button,
+.new-button,
+.my-identity,
+.sidebar-tabs button,
+.segmented button,
+.chat-row,
+.send {
+  transition:
+    box-shadow var(--motion-normal) var(--ease-ui),
+    transform var(--motion-fast) var(--ease-ui),
+    opacity var(--motion-normal) var(--ease-ui),
+    filter var(--motion-normal) var(--ease-ui);
+}
+:where(
+    .primary,
+    .secondary,
+    .danger,
+    .icon-button,
+    .new-button,
+    .my-identity,
+    .sidebar-tabs button,
+    .segmented button,
+    .send
+  ):active:not(:disabled) {
+  transform: scale(0.96);
+}
+.new-button svg,
+.qr-shortcut svg {
+  transition: transform var(--motion-panel) var(--ease-ui);
+}
+@media (hover: hover) {
+  .new-button:hover svg {
+    transform: rotate(90deg);
+  }
+  .qr-shortcut:hover svg {
+    transform: scale(1.09);
+  }
+}
+.search-box,
+.composer,
+input,
+textarea {
+  transition:
+    border-color var(--motion-normal) var(--ease-ui),
+    box-shadow var(--motion-normal) var(--ease-ui);
+}
+.chat-list {
+  animation: daak-list-in var(--motion-panel) var(--ease-ui) both;
+}
+.chat-title,
+.empty-center,
+.chat-state {
+  animation: daak-content-in var(--motion-panel) var(--ease-ui) both;
+}
+.message-row.in .message-bubble {
+  animation: daak-content-in var(--motion-normal) var(--ease-ui) both;
+}
+.transfer-card,
+.history-card,
+.incoming-banner {
+  animation: daak-content-in var(--motion-panel) var(--ease-ui) both;
+}
+.dialog[open] {
+  animation: daak-dialog-in var(--motion-panel) var(--ease-ui) both;
+}
+.dialog[open]::backdrop {
+  animation: daak-fade-in var(--motion-normal) var(--ease-ui) both;
+}
+.dialog[open].dialog-closing {
+  animation: daak-dialog-out 150ms ease-in both;
+  pointer-events: none;
+}
+.dialog[open].dialog-closing::backdrop {
+  animation: daak-fade-out 150ms ease-in both;
+}
+.share-dialog[open] {
+  animation: daak-share-in 360ms var(--ease-ui) both;
+}
+.share-dialog[open].dialog-closing {
+  animation: daak-dialog-out 150ms ease-in both;
+}
+.share-dialog .identity-card {
+  animation: daak-card-in 370ms 60ms var(--ease-ui) both;
+}
+.qr-reveal {
+  animation: daak-qr-in var(--motion-panel) var(--ease-ui) both;
+}
+.onboarding-card {
+  animation: daak-dialog-in var(--motion-panel) var(--ease-ui) both;
+}
+.onboarding-overlay.is-launching {
+  overflow: hidden;
+  animation: launch-reveal var(--motion-launch) linear both;
+}
+.is-launching .onboarding-card {
+  animation: launch-card-away 220ms var(--ease-ui) both;
+}
+.is-launching .onboarding-mark {
+  visibility: hidden;
+}
+.launch-mark {
+  position: absolute;
+  z-index: 2;
+  object-fit: contain;
+  pointer-events: none;
+  transform-origin: 65% 55%;
+  animation: launch-zoom var(--motion-launch) cubic-bezier(0.55, 0.04, 0.25, 1)
+    both;
+}
+@keyframes daak-content-in {
+  from {
+    opacity: 0.2;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes daak-list-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes daak-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes daak-dialog-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+@keyframes daak-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes daak-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes daak-share-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes daak-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(9px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes daak-qr-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes launch-card-away {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes launch-zoom {
+  0% {
+    transform: none;
+  }
+  16% {
+    transform: translate(
+        calc(var(--launch-x) * 0.12),
+        calc(var(--launch-y) * 0.12)
+      )
+      scale(1.14);
+  }
+  70%,
+  100% {
+    transform: translate(var(--launch-x), var(--launch-y))
+      scale(var(--launch-scale));
+  }
+}
+@keyframes launch-reveal {
+  0%,
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (max-width: 680px) {
+  .footer-create .new-button {
+    width: 52px;
+    height: 52px;
+  }
+  .sidebar-footer {
+    gap: 8px;
+    padding-top: 9px;
+  }
+  .app-shell.mobile-chat-open .chat-region {
+    animation: daak-chat-slide var(--motion-panel) var(--ease-ui) both;
+  }
+  .app-shell:not(.mobile-chat-open) .sidebar {
+    animation: daak-list-in var(--motion-normal) var(--ease-ui) both;
+  }
+  .share-dialog[open] {
+    animation: daak-share-in var(--motion-panel) var(--ease-ui) both;
+  }
+}
+@keyframes daak-chat-slide {
+  from {
+    opacity: 0.4;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 1ms;
+    --motion-normal: 1ms;
+    --motion-panel: 1ms;
+    --motion-launch: 1ms;
+  }
+  .dialog[open],
+  .dialog[open]::backdrop,
+  .share-dialog .identity-card,
+  .qr-reveal,
+  .chat-list,
+  .chat-title,
+  .empty-center,
+  .chat-state,
+  .message-row.in .message-bubble,
+  .transfer-card,
+  .history-card,
+  .incoming-banner,
+  .onboarding-card,
+  .app-shell.mobile-chat-open .chat-region,
+  .app-shell:not(.mobile-chat-open) .sidebar {
+    animation: none !important;
+  }
+  .new-button:hover svg,
+  .qr-shortcut:hover svg {
+    transform: none;
+  }
+}

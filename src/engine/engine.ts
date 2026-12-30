@@ -274,6 +274,14 @@ export class DaakEngine {
   private online = () => {
     if (!this.peer?.open || this.peer.disconnected) this.scheduleSignal(true);
   };
+  // Sharing a contact card never disconnects temporary sessions or changes signaling mode.
+  async sharePublicKey() {
+    return (
+      this.privateIdentity?.pub ??
+      (await identityProtocol.storedPublicKey()) ??
+      (await identityProtocol.identity()).pub
+    );
+  }
   async setMode(mode: Mode) {
     if (mode === this.identity.mode) return;
     if (this.live().length)

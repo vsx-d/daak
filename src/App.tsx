@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
@@ -44,6 +45,7 @@ import { contactLink } from "./engine/protocol";
 import type { Contact, SessionView, FileView, Presence } from "./engine/types";
 
 type DialogKind =
+  | "share"
   | "profile"
   | "delete"
   | "connect"
@@ -143,35 +145,48 @@ function Modal({
   title,
   children,
   onClose,
+  className = "",
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dismiss = () => {
+    if (closeTimer.current) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      onClose();
+      return;
+    }
+    ref.current?.classList.add("dialog-closing");
+    closeTimer.current = setTimeout(onClose, 150);
+  };
   useEffect(() => {
     const d = ref.current;
     d?.showModal();
     return () => {
+      if (closeTimer.current) clearTimeout(closeTimer.current);
       d?.close();
     };
   }, []);
   return (
     <dialog
       ref={ref}
-      className="dialog"
+      className={`dialog ${className}`}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        dismiss();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) onClose();
+        if (e.target === ref.current) dismiss();
       }}
     >
       <div className="dialog-inner">
         <header>
           <h2>{title}</h2>
-          <IconButton label="Close" onClick={onClose}>
+          <IconButton label="Close" onClick={dismiss}>
             <X size={19} />
           </IconButton>
         </header>
@@ -717,6 +732,150 @@ function Chat({
   );
 }
 
+function IdentityCard({
+  profile,
+  qr,
+}: {
+  profile: { name: string; avatar?: string };
+  qr: string;
+}) {
+  return (
+    <div className="identity-card">
+      <div className="identity-card-head">
+        <Avatar name={profile.name} image={profile.avatar} />
+        <div>
+          <strong>{profile.name}</strong>
+          <small>Daak contact card</small>
+        </div>
+        <img
+          className="card-mark"
+          src={import.meta.env.BASE_URL + "favicon.svg"}
+          alt=""
+        />
+      </div>
+      <div className="qr-wrap">
+        {qr ? (
+          <img
+            className="qr-reveal"
+            alt="Your permanent contact QR code"
+            src={qr}
+          />
+        ) : (
+          <span
+            className="spinner"
+            role="status"
+            aria-label="Preparing QR code"
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ShareDialog({ onClose }: { onClose: () => void }) {
+  const { profile, identity, sessions } = useApp((s) => s.snapshot);
+  const [link, setLink] = useState("");
+  const [qr, setQr] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const active = sessions.some((s) => !["closed", "failed"].includes(s.state));
+  useEffect(() => {
+    let cancelled = false;
+    setError("");
+    void (async () => {
+      try {
+        const pub = await engine.sharePublicKey();
+        const url = contactLink(pub);
+        const image = await QRCode.toDataURL(url, {
+          width: 220,
+          margin: 4,
+          errorCorrectionLevel: "M",
+          color: { dark: "#111D33", light: "#FFFFFF" },
+        });
+        if (!cancelled) {
+          setLink(url);
+          setQr(image);
+        }
+      } catch (e) {
+        if (!cancelled)
+          setError((e as Error).message || "Unable to prepare your QR code.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt]);
+  return (
+    <Modal title="Share identity" onClose={onClose} className="share-dialog">
+      {error && !qr ? (
+        <div className="error" role="alert">
+          {error}
+          <button
+            className="secondary full"
+            onClick={() => setAttempt((i) => i + 1)}
+          >
+            Try again
+          </button>
+        </div>
+      ) : (
+        <IdentityCard profile={profile} qr={qr} />
+      )}
+      <p className="field-help">
+        Scan to save your permanent Daak contact. Your private key stays on this
+        device.
+      </p>
+      <button
+        className="primary full"
+        disabled={!link}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(link);
+            setCopied(true);
+          } catch {
+            setError("Could not copy the contact link.");
+          }
+        }}
+      >
+        {copied ? <Check size={16} /> : <Copy size={16} />}{" "}
+        {copied ? "Copied" : "Copy contact link"}
+      </button>
+      {identity.mode !== "permanent" && (
+        <>
+          <p className="field-help">
+            {active
+              ? "Your temporary chats stay connected. End them before going online with this permanent identity."
+              : "You are using a temporary code. Go online with your permanent identity to receive requests from this contact card."}
+          </p>
+          <button
+            className="secondary full"
+            disabled={busy || active || !link}
+            onClick={async () => {
+              setBusy(true);
+              setError("");
+              try {
+                await engine.setMode("permanent");
+              } catch (e) {
+                setError((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? "Switching…" : "Use permanent identity"}
+          </button>
+        </>
+      )}
+      {error && qr && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </Modal>
+  );
+}
+
 function ConnectDialog({
   onClose,
   onSelected,
@@ -848,27 +1007,7 @@ function ConnectDialog({
         </>
       ) : (
         <>
-          <div className="identity-card">
-            <div className="identity-card-head">
-              <Avatar name={profile.name} image={profile.avatar} />
-              <div>
-                <strong>{profile.name}</strong>
-                <small>Daak contact card</small>
-              </div>
-              <img
-                className="card-mark"
-                src={import.meta.env.BASE_URL + "favicon.svg"}
-                alt=""
-              />
-            </div>
-            <div className="qr-wrap">
-              {qr ? (
-                <img alt="Your permanent contact QR code" src={qr} />
-              ) : (
-                <span className="spinner" />
-              )}
-            </div>
-          </div>
+          <IdentityCard profile={profile} qr={qr} />
           <p className="field-help">
             Your public contact link lets others save you as a contact. Your
             private key remains on this browser.
@@ -1236,23 +1375,64 @@ function DetailsDialog({
   );
 }
 
-function Onboarding() {
+function Onboarding({
+  launching,
+  onLaunch,
+  onFinish,
+}: {
+  launching: boolean;
+  onLaunch: (name: string, animate: boolean) => void;
+  onFinish: () => void;
+}) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
+  const [motion, setMotion] = useState<CSSProperties>({});
+  const mark = useRef<HTMLImageElement>(null);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+  useEffect(() => {
+    if (!launching) return;
+    const timer = setTimeout(() => onFinishRef.current(), 1000);
+    return () => clearTimeout(timer);
+  }, [launching]);
+  const start = (e: FormEvent) => {
+    e.preventDefault();
+    if (launching || !name.trim()) return;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const rect = mark.current?.getBoundingClientRect();
+    if (rect && !reduced) {
+      const w = rect.width;
+      setMotion({
+        left: rect.left,
+        top: rect.top,
+        width: w,
+        height: rect.height,
+        "--launch-x": `${innerWidth / 2 - (rect.left + w * 0.65)}px`,
+        "--launch-y": `${innerHeight / 2 - (rect.top + rect.height * 0.55)}px`,
+        "--launch-scale": (Math.max(innerWidth, innerHeight) * 3) / w,
+      } as CSSProperties);
+    }
+    try {
+      onLaunch(name, !!rect && !reduced);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   return (
-    <div className="onboarding-overlay">
-      <form
-        className="onboarding-card"
-        onSubmit={(e) => {
-          e.preventDefault();
-          try {
-            engine.setProfile(name);
-          } catch (e) {
-            setError((e as Error).message);
-          }
-        }}
-      >
+    <div
+      className={`onboarding-overlay ${launching ? "is-launching" : ""}`}
+      onAnimationEnd={(e) => {
+        if (
+          launching &&
+          e.target === e.currentTarget &&
+          e.animationName === "launch-reveal"
+        )
+          onFinish();
+      }}
+    >
+      <form className="onboarding-card" onSubmit={start} inert={launching}>
         <img
+          ref={mark}
           className="onboarding-mark"
           src={import.meta.env.BASE_URL + "favicon.svg"}
           alt="Daak"
@@ -1275,7 +1455,7 @@ function Onboarding() {
         <button
           className="primary full fluid-button"
           type="submit"
-          disabled={!name.trim()}
+          disabled={!name.trim() || launching}
         >
           Start chatting <ArrowUpRight size={18} />
         </button>
@@ -1289,6 +1469,15 @@ function Onboarding() {
           connect.
         </small>
       </form>
+      {launching && (
+        <img
+          className="launch-mark"
+          src={import.meta.env.BASE_URL + "favicon.svg"}
+          style={motion}
+          alt=""
+          aria-hidden="true"
+        />
+      )}
     </div>
   );
 }
@@ -1442,6 +1631,7 @@ export function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [removePending, setRemovePending] = useState(false);
+  const [launching, setLaunching] = useState(false);
   const session =
     snap.sessions.find((s) => s.id === selected) ??
     snap.sessions.find((s) => s.remoteId === selected);
@@ -1496,9 +1686,9 @@ export function App() {
       setView("chats");
       select(incoming.id);
       // The pairing dialog is often still open on the receiving browser.
-      if (dialog === "connect") setDialog(null);
+      if (dialog === "connect" || dialog === "share") setDialog(null);
     }
-    if (incoming && session?.id === incoming.id && dialog === "connect") {
+    if (incoming && session?.id === incoming.id && (dialog === "connect" || dialog === "share")) {
       setDialog(null);
     }
   }, [snap.sessions, session, select, setView, dialog]);
@@ -1553,7 +1743,7 @@ export function App() {
       <div className="ambient-field" aria-hidden="true" />
       <div
         className={`app-shell ${mobileChat ? "mobile-chat-open" : ""}`}
-        inert={!snap.profile.name}
+        inert={!snap.profile.name || launching}
       >
         <aside className="sidebar">
           <header className="sidebar-header">
@@ -1568,14 +1758,6 @@ export function App() {
               <span className="section-count">
                 {view === "chats" ? activeCount : snap.contacts.length}
               </span>
-              <button
-                className="new-button"
-                aria-label={view === "chats" ? "New connection" : "Add contact"}
-                title={view === "chats" ? "New connection" : "Add contact"}
-                onClick={() => (view === "chats" ? openConnect() : openAdd())}
-              >
-                <Plus size={20} />
-              </button>
             </div>
             <div className="search-box">
               <Search size={17} />
@@ -1615,6 +1797,7 @@ export function App() {
             </nav>
           </div>
           <div
+            key={view}
             className="chat-list"
             aria-label={view === "chats" ? "Conversations" : "Contacts"}
           >
@@ -1714,24 +1897,42 @@ export function App() {
             )}
           </div>
           <footer className="sidebar-footer">
-            <button
-              className="my-identity"
-              onClick={() => setDialog("profile")}
-            >
-              <Avatar
-                name={snap.profile.name || "You"}
-                image={snap.profile.avatar}
+            <div className="footer-create">
+              <FooterState
+                status={snap.identity.status}
+                onRetry={() => engine.retrySignaling()}
               />
-              <span>
-                <strong>My identity</strong>
-                <small>{snap.profile.name || "Set your username"}</small>
-              </span>
-              <QrCode size={18} />
-            </button>
-            <FooterState
-              status={snap.identity.status}
-              onRetry={() => engine.retrySignaling()}
-            />
+              <button
+                className="new-button"
+                aria-label={view === "chats" ? "New connection" : "Add contact"}
+                title={view === "chats" ? "New connection" : "Add contact"}
+                onClick={() => (view === "chats" ? openConnect() : openAdd())}
+              >
+                <Plus size={20} />
+              </button>
+            </div>
+            <div className="identity-row">
+              <button
+                className="my-identity"
+                onClick={() => setDialog("profile")}
+              >
+                <Avatar
+                  name={snap.profile.name || "You"}
+                  image={snap.profile.avatar}
+                />
+                <span>
+                  <strong>My identity</strong>
+                  <small>{snap.profile.name || "Set your username"}</small>
+                </span>
+              </button>
+              <IconButton
+                className="qr-shortcut"
+                label="Share identity QR code"
+                onClick={() => setDialog("share")}
+              >
+                <QrCode size={20} />
+              </IconButton>
+            </div>
           </footer>
         </aside>
         <div className="chat-region">
@@ -1754,6 +1955,7 @@ export function App() {
             </div>
           )}
           <Chat
+            key={session?.id ?? contact?.id ?? "home"}
             session={session}
             contact={contact}
             onConnect={
@@ -1803,9 +2005,26 @@ export function App() {
           </div>
         )}
       </div>
-      {!snap.profile.name && <Onboarding />}
-      {snap.profile.name && dialog === "profile" && (
-        <ProfileDialog onClose={close} onShare={openConnect} />
+      {(!snap.profile.name || launching) && (
+        <Onboarding
+          launching={launching}
+          onLaunch={(name, animate) => {
+            if (animate) setLaunching(true);
+            try {
+              engine.setProfile(name);
+            } catch (e) {
+              setLaunching(false);
+              throw e;
+            }
+          }}
+          onFinish={() => setLaunching(false)}
+        />
+      )}
+      {snap.profile.name && !launching && dialog === "share" && (
+        <ShareDialog onClose={close} />
+      )}
+      {snap.profile.name && !launching && dialog === "profile" && (
+        <ProfileDialog onClose={close} onShare={() => setDialog("share")} />
       )}
       {dialog === "delete" && session && (
         <Modal title="Delete session?" onClose={close}>
@@ -1830,7 +2049,7 @@ export function App() {
           </div>
         </Modal>
       )}
-      {snap.profile.name && dialog === "connect" && (
+      {snap.profile.name && !launching && dialog === "connect" && (
         <ConnectDialog
           initialCode={initialCode}
           onClose={close}
@@ -1840,7 +2059,7 @@ export function App() {
           }}
         />
       )}
-      {snap.profile.name && dialog === "add" && (
+      {snap.profile.name && !launching && dialog === "add" && (
         <AddDialog
           initial={importValue}
           onClose={close}

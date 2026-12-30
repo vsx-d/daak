@@ -37,12 +37,18 @@ with sync_playwright() as p:
     for i,page in enumerate(pages):
         page.on('pageerror',lambda err:errors.append(str(err)))
         page.goto(BASE)
+        page.bring_to_front()
         if page.get_by_label("Username",exact=True).is_visible():
             if i==0:
                 Path(".impeccable/review").mkdir(parents=True,exist_ok=True)
                 page.screenshot(path=".impeccable/review/onboarding.png")
             page.get_by_label("Username",exact=True).fill(["Alice","Bob","Charlie"][i])
             page.get_by_role("button",name="Start chatting").click()
+            if i==0:
+                expect(page.locator(".launch-mark")).to_be_visible()
+                assert page.locator(".launch-mark").evaluate("el => getComputedStyle(el).animationName")=="launch-zoom"
+                page.screenshot(path=".impeccable/review/launch-zoom.png", animations="allow")
+                expect(page.locator(".onboarding-overlay")).to_have_count(0)
         else:
             page.get_by_role("button",name="My identity").click()
             page.get_by_label("Username",exact=True).fill(["Alice","Bob","Charlie"][i])
@@ -58,6 +64,22 @@ with sync_playwright() as p:
         assert box == {'x':0,'y':0,'width':width,'height':height},box
         assert a.locator('.chat-region').evaluate('(el) => getComputedStyle(el).backgroundColor').startswith('rgb(')
     a.set_viewport_size({'width':1440,'height':900})
+    footer=a.locator('.footer-create .new-button')
+    assert footer.bounding_box()['y']>900*.65
+    code_before=get_code(a)
+    a.get_by_role('button',name='Share identity QR code').click()
+    expect(a.get_by_role('heading',name='Share identity')).to_be_visible()
+    expect(a.get_by_alt_text('Your permanent contact QR code')).to_be_visible()
+    expect(a.get_by_role('button',name='Use permanent identity')).to_be_enabled()
+    qr=a.get_by_alt_text('Your permanent contact QR code').get_attribute('src')
+    a.screenshot(path=str(shots/'qr-direct.png'))
+    a.get_by_role('button',name='Close',exact=True).click()
+    expect(a.get_by_role('dialog')).to_have_count(0)
+    assert get_code(a)==code_before
+    a.get_by_role('button',name='Share identity QR code').click()
+    expect(a.get_by_alt_text('Your permanent contact QR code')).to_have_attribute('src',qr)
+    a.get_by_role('button',name='Close',exact=True).click()
+    expect(a.get_by_role('dialog')).to_have_count(0)
     motion=lambda: a.locator('.ambient-field').evaluate("el => getComputedStyle(el, '::before').transform")
     a.screenshot(path=str(shots/'empty-light.png'))
     starting_transform=motion()
@@ -131,6 +153,15 @@ with sync_playwright() as p:
     expect(a.locator('.ambient-field')).to_be_visible()
     expect(a.locator('.chat-row')).to_have_count(2)
     a.screenshot(path=str(shots/'mobile-list.png'))
+    footer=a.locator('.footer-create .new-button')
+    box=footer.bounding_box()
+    assert box['y']>844*.65 and box['width']>=44 and box['height']>=44,box
+    a.get_by_role('button',name='Share identity QR code').click()
+    expect(a.get_by_alt_text('Your permanent contact QR code')).to_be_visible()
+    expect(a.get_by_role('button',name='Use permanent identity')).to_be_disabled()
+    a.screenshot(path=str(shots/'qr-mobile.png'))
+    a.get_by_role('button',name='Close',exact=True).click()
+    expect(a.get_by_role('dialog')).to_have_count(0)
     a.locator('.chat-row').filter(has_text="Bob").click()
     a.get_by_role('button',name='End session').click()
     expect(b.get_by_role('heading',name='Conversation ended')).to_be_visible()
@@ -160,6 +191,18 @@ with sync_playwright() as p:
     a.get_by_role('button',name='Delete session').click()
     a.get_by_role('button',name='Delete session').click()
     expect(a.locator('.chat-row')).to_have_count(1)
+    # A new user with reduced motion skips the fullscreen zoom.
+    reduced=browser.new_context(viewport={'width':390,'height':844},reduced_motion='reduce')
+    r=reduced.new_page()
+    r.goto(BASE)
+    r.get_by_label('Username',exact=True).fill('Reduced Motion')
+    r.get_by_role('button',name='Start chatting').click()
+    expect(r.locator('.onboarding-overlay')).to_have_count(0)
+    expect(r.locator('.launch-mark')).to_have_count(0)
+    r.get_by_role('button',name='Share identity QR code').click()
+    expect(r.get_by_alt_text('Your permanent contact QR code')).to_be_visible()
+    assert r.locator('.share-dialog').evaluate('el=>getComputedStyle(el).animationName')=='none'
+    reduced.close()
     assert not errors,errors
-    print('PASS: full viewport, animated mesh, reduced motion, consent, concurrent local sessions, isolated chats, binary transfer, theme/mobile, local history on disconnect')
+    print('PASS: full viewport, animated mesh, reduced motion, consent, concurrent local sessions, isolated chats, binary transfer, theme/mobile, local history on disconnect, direct QR, bottom action, fullscreen launch and reduced motion')
     context.close();browser.close()

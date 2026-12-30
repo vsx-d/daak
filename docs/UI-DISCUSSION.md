@@ -122,3 +122,10 @@ This document records approved decisions and remaining proposals. It is not a fi
 
 ## December 30 refinement
 Keep the edge-to-edge chats-first layout and fused selection. Matte charcoal surfaces improve dark-mode reading; glass is reserved for navigation, contact cards and selected overlays. Primary actions share a luminous blue gradient, with animated gradient on onboarding only. Use an original soft blue ghost mark as the app and PWA icon. First-run username is mandatory without account registration; editable profile includes an optional photo and glass QR share card. Add a send-to-bubble transition, reduced-motion support, and peer typing feedback. The information dialog exposes local session deletion and permission-based history requests.
+
+
+## Motion and reachability refinement
+- Shared motion durations: 120 ms tactile response, 200 ms small state change, 300 ms navigation/modal entry, 850 ms first-run mascot-to-home transition. Use deceleration for arrivals, keep transforms small for everyday interactions, and disable spatial motion when requested through prefers-reduced-motion.
+- The plus action sits in the persistent lower sidebar above the identity row, independent of list scrolling, and retains its Chats/Contacts behavior.
+- The QR shortcut beside My identity is a separate button. It opens the permanent card directly, using the browser-local key even when a temporary mode is selected. Sharing never changes mode or disconnects active sessions; the card offers permanent-mode activation explicitly when safe.
+- Start chatting saves the profile first, expands the ghost mark from its actual visible location until it fills the viewport, then reveals the home screen. Returning users bypass this animation; reduced-motion users go directly home.
