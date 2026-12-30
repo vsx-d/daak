@@ -69,7 +69,7 @@ The submitted sketch shows a left-hand contact list and a larger conversation on
 - Preserve the continuous selected-row-to-chat silhouette instead of making the selection a detached pill or conventional rectangular highlight. Fuse the adjacent glass sections to the chat rectangle at their shared middle edges.
 - Keep the shape aligned to the actual selected row as selection changes. Proposed behavior: short, restrained transitions with a reduced-motion fallback; selection and keyboard focus must still be obvious without animation.
 - The selected contact is a UI state, not proof of an active network connection. A selected contact can be offline or awaiting consent; reflect the real session state in the header and composer.
-- Apply the approved blue palette and flat-content/readability rule in light and dark themes. The exact selected surface color, corner geometry, spacing and animation remain to be refined in a screen-level concept.
+- Apply the approved blue palette and flat-content/readability rule in light and dark themes. The owner requested reduced rounding on the illustrated desktop panel corner: retain a rounded edge, but make it more restrained and less bulbous. Start with a moderate corner radius in the next concept and adjust visually; preserve the concave join geometry. Exact selected surface color, dimensions, spacing and animation remain to be refined. The composer and send control retain their separate rounding treatment.
 - On compact screens where the sidebar is hidden, use a normal full-screen conversation; the joined silhouette is a desktop feature. Optional details/AI surfaces must not compete with the primary chat.
 
 ### Approved message composer reference
