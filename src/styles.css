@@ -73,6 +73,12 @@ textarea,
 select {
   font: inherit;
 }
+/* Use Daak's own tactile feedback instead of the browser's blue tap flash. */
+button,
+a,
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
+}
 button {
   cursor: pointer;
   color: inherit;
@@ -1431,7 +1437,8 @@ button.setting-row:hover {
     padding-left: 20px;
     padding-right: 17px;
   }
-  .sidebar-footer {
+  .sidebar-footer,
+  .sidebar-actions {
     padding-left: 20px;
     padding-right: 17px;
   }
@@ -1883,17 +1890,13 @@ button.setting-row:hover {
 .section-heading {
   min-height: 38px;
 }
-.footer-create {
+.sidebar-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-end;
+  flex: none;
+  padding: 0 20px 14px 24px;
 }
-.footer-create .network-state {
-  flex: 1;
-  min-width: 0;
-}
-.footer-create .new-button {
+.sidebar-actions .new-button {
   width: 48px;
   height: 48px;
   border-radius: 15px;
@@ -2171,13 +2174,12 @@ textarea {
   }
 }
 @media (max-width: 680px) {
-  .footer-create .new-button {
+  .sidebar-actions .new-button {
     width: 52px;
     height: 52px;
   }
-  .sidebar-footer {
-    gap: 8px;
-    padding-top: 9px;
+  .sidebar-actions {
+    padding: 0 20px 20px;
   }
   .app-shell.mobile-chat-open .chat-region {
     animation: daak-chat-slide var(--motion-panel) var(--ease-ui) both;

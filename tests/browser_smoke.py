@@ -64,8 +64,12 @@ with sync_playwright() as p:
         assert box == {'x':0,'y':0,'width':width,'height':height},box
         assert a.locator('.chat-region').evaluate('(el) => getComputedStyle(el).backgroundColor').startswith('rgb(')
     a.set_viewport_size({'width':1440,'height':900})
-    footer=a.locator('.footer-create .new-button')
+    footer=a.locator('.sidebar-actions .new-button')
     assert footer.bounding_box()['y']>900*.65
+    assert a.locator('.sidebar-footer .new-button').count()==0
+    assert footer.evaluate('el=>getComputedStyle(el).webkitTapHighlightColor')=='rgba(0, 0, 0, 0)'
+    assert footer.bounding_box()['y']+footer.bounding_box()['height']<a.locator('.sidebar-footer').bounding_box()['y']
+    assert a.locator('.identity-row').bounding_box()['y']<a.locator('.network-state').bounding_box()['y']
     code_before=get_code(a)
     a.get_by_role('button',name='Share identity QR code').click()
     expect(a.get_by_role('heading',name='Share identity')).to_be_visible()
@@ -153,9 +157,11 @@ with sync_playwright() as p:
     expect(a.locator('.ambient-field')).to_be_visible()
     expect(a.locator('.chat-row')).to_have_count(2)
     a.screenshot(path=str(shots/'mobile-list.png'))
-    footer=a.locator('.footer-create .new-button')
+    footer=a.locator('.sidebar-actions .new-button')
     box=footer.bounding_box()
     assert box['y']>844*.65 and box['width']>=44 and box['height']>=44,box
+    assert box['y']+box['height']<a.locator('.sidebar-footer').bounding_box()['y']
+    assert a.locator('.identity-row').bounding_box()['y']<a.locator('.network-state').bounding_box()['y']
     a.get_by_role('button',name='Share identity QR code').click()
     expect(a.get_by_alt_text('Your permanent contact QR code')).to_be_visible()
     expect(a.get_by_role('button',name='Use permanent identity')).to_be_disabled()

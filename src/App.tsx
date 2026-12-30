@@ -1896,21 +1896,17 @@ export function App() {
               </div>
             )}
           </div>
+          <div className="sidebar-actions">
+            <button
+              className="new-button"
+              aria-label={view === "chats" ? "New connection" : "Add contact"}
+              title={view === "chats" ? "New connection" : "Add contact"}
+              onClick={() => (view === "chats" ? openConnect() : openAdd())}
+            >
+              <Plus size={20} />
+            </button>
+          </div>
           <footer className="sidebar-footer">
-            <div className="footer-create">
-              <FooterState
-                status={snap.identity.status}
-                onRetry={() => engine.retrySignaling()}
-              />
-              <button
-                className="new-button"
-                aria-label={view === "chats" ? "New connection" : "Add contact"}
-                title={view === "chats" ? "New connection" : "Add contact"}
-                onClick={() => (view === "chats" ? openConnect() : openAdd())}
-              >
-                <Plus size={20} />
-              </button>
-            </div>
             <div className="identity-row">
               <button
                 className="my-identity"
@@ -1933,6 +1929,10 @@ export function App() {
                 <QrCode size={20} />
               </IconButton>
             </div>
+            <FooterState
+              status={snap.identity.status}
+              onRetry={() => engine.retrySignaling()}
+            />
           </footer>
         </aside>
         <div className="chat-region">
