@@ -1,6 +1,6 @@
 # Daak — UI design discussion
 
-**Status:** Draft for owner review; no UI implementation approved yet.
+**Status:** Core UI direction approved by owner; screen-level design and implementation remain pending.
 **Product:** Daak (डाक), an independent consumer-facing P2P messenger.
 **Owner:** vsx. **AI development contributor:** ChatGPT.
 **Last updated:** 30 December 2026.
@@ -13,7 +13,7 @@ The original GHOSTLINK interface is not a visual reference and must remain untou
 
 ## Reference observations
 
-The owner supplied seven visual examples. They suggest the following potential design vocabulary, not permission to duplicate their interfaces or assets:
+The owner supplied seven visual examples and subsequently singled out the frosted desktop application reference as the preferred PC visual direction. They suggest the following potential design vocabulary, not permission to duplicate their interfaces or assets:
 
 - Compact floating call controls, with clear microphone and hang-up actions.
 - Soft, rounded, friendly blue/green speech-like mascots.
@@ -24,12 +24,30 @@ The owner supplied seven visual examples. They suggest the following potential d
 
 Treat these as inspiration. Design original branding, icons and compositions.
 
-## Discussion proposal
+## Approved decisions (30 December 2026)
+
+1. **Visual style:** selective gradients and glass, with flat, high-contrast surfaces wherever visibility is prioritized. Desktop should feel like a polished native-style messenger, using the submitted frosted desktop reference as visual inspiration rather than reproducing its layout or assets.
+2. **Default home:** Chats first, with an accessible Connect action. Contacts, pairing and settings remain independently accessible.
+3. **Message history:** ephemeral by default. Keep messages in memory for the active session and supported reconnect period; do not persist chat transcripts by default. Optional local history may be designed later. Contacts and permanent identity remain persistent independently of chat content.
+
+### Desktop material hierarchy
+
+| Region | Treatment |
+| --- | --- |
+| Navigation and chat-list shell | Selective translucent/frosted surface with a subtle blue-green ambient gradient; labels and presence indicators must remain readable. |
+| Conversation area and message timeline | Flat, substantially opaque surface; contrast and text readability take priority over effects. |
+| Composer and frequently used controls | Flat or nearly opaque, with clear boundaries, visible focus and unambiguous action states. |
+| Floating dialogs, drawers and future assistant | Selective restrained glass on secondary surfaces only where it does not compromise the content; otherwise use an opaque fallback. |
+| Settings, lists and dense information | Flat surfaces, clear grouping and consistent hierarchy. |
+
+Use a controlled gradient backdrop inside the web app, not an assumption that the browser can blur the operating system wallpaper. Light and dark themes are proposed; exact tokens, typography, iconography and breakpoints still require design review. Reduced-transparency or low-performance fallbacks should remain readable.
+
+## Screen-level discussion proposal
 
 | Surface | Proposed direction |
 | --- | --- |
-| Visual system | Neutral readable base, light and dark themes, selective blue/green gradients for identity, invitations and active states. Avoid making each surface translucent. |
-| Desktop | Persistent conversation list, main chat, optional contact/details drawer. A visible, primary Connect action. |
+| Visual system | Approved selective glass/gradients plus flat readable task surfaces; proposed light and dark themes. |
+| Desktop | Chats-first layout: translucent navigation/list shell, flat conversation, optional context drawer, and visible Connect action. |
 | Mobile | One screen at a time, platform-familiar navigation; bottom navigation on overview, unobstructed message composer in chat. |
 | First run | Explain temporary vs permanent pairing in everyday terms; no mandatory sign-up. Show a clear action to share a code or QR, or enter someone else's. |
 | Conversation | Header with name, presence and verification/connection status; readable timeline, outgoing/incoming bubbles, attachment consent and progress. |
@@ -50,15 +68,12 @@ Treat these as inspiration. Design original branding, icons and compositions.
 
 ## Open decisions for owner discussion
 
-1. Overall look: neutral surfaces with selective gradients (recommended), glass-heavy, or monochrome.
-2. Home/navigation: Chats first with a Connect action (recommended), Contacts first, or a pairing dashboard.
-3. History policy: ephemeral by default with optional history later (recommended), local persistent history immediately, or both modes.
-4. Brand: original emblem and wordmark, blue/green balance, typography, and tagline should be confirmed before producing assets.
-5. Navigation and session model: define whether multiple conversations are visible in v1 or a single active conversation is exposed first. Do not conflate a saved contact, a live session, and a persisted conversation.
-6. Protocol: choose v3.1 compatibility target and identity migration policy separately from visual decisions.
+1. Brand: original emblem and wordmark, blue/green balance, typography, and tagline should be confirmed before producing assets.
+2. Navigation and session model: define whether multiple conversations are visible in v1 or a single active conversation is exposed first. Do not conflate a saved contact, a live session, and a persisted conversation.
+3. Protocol: choose v3.1 compatibility target and identity migration policy separately from visual decisions.
 
 ## Next review
 
-Agree on the first three decisions, then refine the layouts for onboarding, conversation list, chat, connect, contact profile and settings. Approve a screen-level concept before writing frontend or extracting engine code.
+The core visual style, home view and history policy are approved. Refine the layouts for onboarding, conversation list, chat, connect, contact profile and settings; confirm the remaining brand/session/compatibility decisions. Approve a screen-level concept before writing frontend or extracting engine code.
 
-This document is a discussion draft. It is not a final visual system, feature commitment, or implementation authorization.
+This document records approved decisions and remaining proposals. It is not a final visual system, complete feature commitment, or implementation authorization.
