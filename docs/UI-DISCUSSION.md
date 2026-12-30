@@ -24,6 +24,12 @@ The owner supplied seven visual examples and subsequently singled out the froste
 
 Treat these as inspiration. Design original branding, icons and compositions.
 
+### Additional desktop dark-theme reference (Kchat)
+
+The owner provided a dark green/charcoal messaging concept showing a detached navigation panel, conversation list and chat split, and a separate right-hand profile/actions panel against a moody green backdrop. Useful inspiration: compact navigation, distinct panel boundaries, restrained glass tint, and a conversation-focused center. The background, branding, and exact arrangement are not to be reproduced. Daak's approved flat-content/readability rule still applies.
+
+**Proposed adaptation:** a compact navigation rail, a chat list, a generously sized conversation area, and an optional collapsible contact/details panel on wide desktops. On smaller windows, collapse the details panel first, then the rail as necessary. Use a subtle in-app gradient instead of requiring a photographic background. Whether the panels are visually detached or contained in one app shell remains an open design decision.
+
 ## Approved decisions (30 December 2026)
 
 1. **Visual style:** selective gradients and glass, with flat, high-contrast surfaces wherever visibility is prioritized. Desktop should feel like a polished native-style messenger, using the submitted frosted desktop reference as visual inspiration rather than reproducing its layout or assets.
@@ -69,7 +75,7 @@ Use a controlled gradient backdrop inside the web app, not an assumption that th
 ## Open decisions for owner discussion
 
 1. Brand: original emblem and wordmark, blue/green balance, typography, and tagline should be confirmed before producing assets.
-2. Navigation and session model: define whether multiple conversations are visible in v1 or a single active conversation is exposed first. Do not conflate a saved contact, a live session, and a persisted conversation.
+2. Navigation and session model: decide between a unified app shell and separated desktop panels; define whether multiple conversations are visible in v1 or a single active conversation is exposed first. Do not conflate a saved contact, a live session, and a persisted conversation.
 3. Protocol: choose v3.1 compatibility target and identity migration policy separately from visual decisions.
 
 ## Next review
