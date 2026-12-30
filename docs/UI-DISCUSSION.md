@@ -36,6 +36,7 @@ The owner provided a dark green/charcoal messaging concept showing a detached na
 2. **Default home:** Chats first, with an accessible Connect action. Contacts, pairing and settings remain independently accessible.
 3. **Message history:** ephemeral by default. Keep messages in memory for the active session and supported reconnect period; do not persist chat transcripts by default. Optional local history may be designed later. Contacts and permanent identity remain persistent independently of chat content.
 4. **Primary colors:** use image 2 (the blue palette), not image 1 (violet/lime). This supersedes earlier blue-green brand suggestions.
+5. **Selected desktop chat:** follow the owner's hand-drawn active-chat layout. The selected conversation row and the main chat surface join into one continuous shape; surrounding unselected contact rows remain in the separate sidebar surface.
 
 ### Approved brand palette
 
@@ -61,12 +62,22 @@ The reference also shows Futurewave (bright blue toward pale blue) and Midnight 
 
 Use a controlled gradient backdrop inside the web app, not an assumption that the browser can blur the operating system wallpaper. Light and dark themes are proposed; the primary brand swatches are approved, while derived surface tokens, typography, iconography and breakpoints still require design review. Reduced-transparency or low-performance fallbacks should remain readable.
 
+### Signature active-chat layout (owner sketch)
+
+The submitted sketch shows a left-hand contact list and a larger conversation on the right. The active contact row extends horizontally into the conversation area with no divider or gap at that row. The upper and lower inactive portions of the list have separate rounded edges, with smooth concave transitions at the selected-row junction. The conversation has a header, incoming and outgoing bubbles, and a wide bottom composer. The active row and conversation share their surface treatment; surrounding inactive rows use the quieter glass/sidebar treatment.
+
+- Preserve the continuous selected-row-to-chat silhouette instead of making the selection a detached pill or conventional rectangular highlight.
+- Keep the shape aligned to the actual selected row as selection changes. Proposed behavior: short, restrained transitions with a reduced-motion fallback; selection and keyboard focus must still be obvious without animation.
+- The selected contact is a UI state, not proof of an active network connection. A selected contact can be offline or awaiting consent; reflect the real session state in the header and composer.
+- Apply the approved blue palette and flat-content/readability rule in light and dark themes. The exact selected surface color, corner geometry, spacing and animation remain to be refined in a screen-level concept.
+- On compact screens where the sidebar is hidden, use a normal full-screen conversation; the joined silhouette is a desktop feature. Optional details/AI surfaces must not compete with the primary chat.
+
 ## Screen-level discussion proposal
 
 | Surface | Proposed direction |
 | --- | --- |
 | Visual system | Approved selective glass/gradients plus flat readable task surfaces, using the approved blue-led palette; proposed light and dark themes. |
-| Desktop | Chats-first layout: translucent navigation/list shell, flat conversation, optional context drawer, and visible Connect action. |
+| Desktop | Chats-first layout: translucent navigation/list shell, continuous selected-chat row joined to the flat conversation surface, optional context drawer, and visible Connect action. |
 | Mobile | One screen at a time, platform-familiar navigation; bottom navigation on overview, unobstructed message composer in chat. |
 | First run | Explain temporary vs permanent pairing in everyday terms; no mandatory sign-up. Show a clear action to share a code or QR, or enter someone else's. |
 | Conversation | Header with name, presence and verification/connection status; readable timeline, outgoing/incoming bubbles, attachment consent and progress. |
@@ -88,11 +99,11 @@ Use a controlled gradient backdrop inside the web app, not an assumption that th
 ## Open decisions for owner discussion
 
 1. Brand: original emblem and wordmark, derived palette tokens, typography, and tagline should be confirmed before producing assets.
-2. Navigation and session model: decide between a unified app shell and separated desktop panels; define whether multiple conversations are visible in v1 or a single active conversation is exposed first. Do not conflate a saved contact, a live session, and a persisted conversation.
+2. Navigation and session model: respect the approved continuous selected-chat shape; decide how additional navigation and optional details panels sit around it; define whether multiple conversations are visible in v1 or a single active conversation is exposed first. Do not conflate a saved contact, a live session, and a persisted conversation.
 3. Protocol: choose v3.1 compatibility target and identity migration policy separately from visual decisions.
 
 ## Next review
 
-The core visual style, primary colors, home view and history policy are approved. Refine the layouts for onboarding, conversation list, chat, connect, contact profile and settings; confirm the remaining brand/session/compatibility decisions. Approve a screen-level concept before writing frontend or extracting engine code.
+The core visual style, primary colors, home view, history policy and active desktop chat silhouette are approved. Refine the layouts for onboarding, conversation list, chat, connect, contact profile and settings; confirm the remaining brand/session/compatibility decisions. Approve a screen-level concept before writing frontend or extracting engine code.
 
 This document records approved decisions and remaining proposals. It is not a final visual system, complete feature commitment, or implementation authorization.
