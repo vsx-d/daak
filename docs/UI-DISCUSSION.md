@@ -56,7 +56,7 @@ The reference also shows Futurewave (bright blue toward pale blue) and Midnight 
 | --- | --- |
 | Navigation and chat-list shell | Selective translucent/frosted surface with a subtle royal-blue/azure ambient gradient; labels and presence indicators must remain readable. |
 | Conversation area and message timeline | Flat, substantially opaque surface; contrast and text readability take priority over effects. |
-| Composer and frequently used controls | Flat or nearly opaque, with clear boundaries, visible focus and unambiguous action states. |
+| Composer and frequently used controls | Flat or nearly opaque, with clear boundaries, visible focus and unambiguous action states; composer uses a two-row rounded box and a luminous cyan/sky-blue send pill. |
 | Floating dialogs, drawers and future assistant | Selective restrained glass on secondary surfaces only where it does not compromise the content; otherwise use an opaque fallback. |
 | Settings, lists and dense information | Flat surfaces, clear grouping and consistent hierarchy. |
 
@@ -71,6 +71,17 @@ The submitted sketch shows a left-hand contact list and a larger conversation on
 - The selected contact is a UI state, not proof of an active network connection. A selected contact can be offline or awaiting consent; reflect the real session state in the header and composer.
 - Apply the approved blue palette and flat-content/readability rule in light and dark themes. The exact selected surface color, corner geometry, spacing and animation remain to be refined in a screen-level concept.
 - On compact screens where the sidebar is hidden, use a normal full-screen conversation; the joined silhouette is a desktop feature. Optional details/AI surfaces must not compete with the primary chat.
+
+### Approved message composer reference
+
+The owner selected the supplied rounded two-row message-box reference. Use its interaction structure as inspiration, with an original Daak component and no copied artwork: a generously rounded, slightly lifted, predominantly opaque/lightly frosted composer with a multiline input region above a subtle separator, and a compact toolbar below. Leading toolbar actions expose attachment/file and media selection where supported; the trailing send control is a rounded pill with an upward arrow.
+
+The send button must use the reference's luminous cyan-to-sky-blue gradient and soft internal glow, as a deliberate accent exception within the approved blue-led brand palette. Proposed initial stops for visual testing: pale sky blue, bright cyan/azure, and pale aqua; the exact gradient is to be refined against the reference, with appropriate icon contrast and a solid reduced-transparency fallback. Do not copy the reference's proprietary icons or exact layout; create original accessible controls with clear labels/tooltips and focus states.
+
+- Text input expands within a sensible bounded height; the toolbar remains reachable and the conversation scrolls above it.
+- Use a visually distinct disabled state for empty text or an unavailable session; retain explicit file consent and show reasons where needed.
+- Include only working actions in the initial release. Video calling and voice features are later scope; do not present inactive call buttons as functioning controls. File/media picker uses the supported file-transfer engine, not an implied embedded media protocol.
+- On narrow/mobile screens, adapt the same two-row structure to available space and keyboard insets. Exact dimensions and theme variants remain open.
 
 ## Screen-level discussion proposal
 
