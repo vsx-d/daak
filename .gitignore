@@ -1,8 +1,0 @@
-node_modules/
-dist/
-dist-integration/
-dist-simulation/
-.vite/
-.impeccable/
-*.local
-*.log
