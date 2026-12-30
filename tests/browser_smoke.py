@@ -34,9 +34,19 @@ with sync_playwright() as p:
     context = browser.new_context(viewport={'width':1440,'height':900}, accept_downloads=True)
     pages = [context.new_page() for _ in range(3)]
     errors=[]
-    for page in pages:
+    for i,page in enumerate(pages):
         page.on('pageerror',lambda err:errors.append(str(err)))
         page.goto(BASE)
+        if page.get_by_label("Username",exact=True).is_visible():
+            if i==0:
+                Path(".impeccable/review").mkdir(parents=True,exist_ok=True)
+                page.screenshot(path=".impeccable/review/onboarding.png")
+            page.get_by_label("Username",exact=True).fill(["Alice","Bob","Charlie"][i])
+            page.get_by_role("button",name="Start chatting").click()
+        else:
+            page.get_by_role("button",name="My identity").click()
+            page.get_by_label("Username",exact=True).fill(["Alice","Bob","Charlie"][i])
+            page.get_by_role("button",name="Save profile").click()
         expect(page.get_by_role('heading',name='Good to see you.')).to_be_visible()
     a,b,c=pages
     a.bring_to_front()
@@ -63,9 +73,9 @@ with sync_playwright() as p:
     a.screenshot(path=str(shots/'dark-settings.png'))
     a.get_by_role('button',name='Close',exact=True).click()
     expect(a.locator('html')).to_have_attribute('data-theme','dark')
-    assert a.locator('.chat-region').evaluate('(el) => getComputedStyle(el).backgroundColor')=='rgb(16, 17, 22)'
+    assert a.locator('.chat-region').evaluate('(el) => getComputedStyle(el).backgroundColor')=='rgb(25, 27, 33)'
     assert a.locator('.sidebar').evaluate("el => getComputedStyle(el).backgroundImage").startswith('linear-gradient')
-    assert a.locator('meta[name=theme-color]').get_attribute('content')=='#101116'
+    assert a.locator('meta[name=theme-color]').get_attribute('content')=='#191b21'
     a.screenshot(path=str(shots/'empty-dark.png'))
     a.get_by_role('button',name='Settings',exact=True).click()
     a.get_by_role('button',name='Theme Dark').click()
@@ -76,6 +86,9 @@ with sync_playwright() as p:
     expect(a.get_by_role('textbox',name='Write a message')).to_be_disabled()
     b.get_by_role('button',name='Accept',exact=True).click()
     expect(a.get_by_role('textbox',name='Write a message')).to_be_enabled()
+    expect(a.locator('.chat-title')).to_contain_text('Bob')
+    a.get_by_role('textbox',name='Write a message').fill('Typing test')
+    expect(b.locator('.typing-indicator')).to_be_visible()
     send(a,'Hello from Daak')
     expect(b.get_by_text('Hello from Daak',exact=True).first).to_be_visible()
     send(b,'Hi, connected!')
@@ -87,7 +100,7 @@ with sync_playwright() as p:
     send(a,'Second session only')
     expect(c.get_by_text('Second session only',exact=True).first).to_be_visible()
     expect(b.get_by_text('Second session only',exact=True)).to_have_count(0)
-    a.locator('.chat-row').filter(has_text=bcode).click()
+    a.locator('.chat-row').filter(has_text="Bob").click()
     expect(a.locator('.message-bubble').filter(has_text='Hi, connected!')).to_be_visible()
     expect(a.locator('.message-bubble').filter(has_text='Second session only')).to_have_count(0)
     expect(a.get_by_role('button',name='Attach a file')).to_be_enabled(timeout=15000)
@@ -118,14 +131,35 @@ with sync_playwright() as p:
     expect(a.locator('.ambient-field')).to_be_visible()
     expect(a.locator('.chat-row')).to_have_count(2)
     a.screenshot(path=str(shots/'mobile-list.png'))
-    a.locator('.chat-row').filter(has_text=bcode).click()
+    a.locator('.chat-row').filter(has_text="Bob").click()
     a.get_by_role('button',name='End session').click()
     expect(b.get_by_role('heading',name='Conversation ended')).to_be_visible()
-    expect(a.locator('.message-bubble')).to_have_count(0)
+    expect(a.locator('.message-bubble')).to_have_count(2)
     a.get_by_role('button',name='Back to chats').click()
-    a.locator('.chat-row').filter(has_text=ccode).click()
+    a.locator('.chat-row').filter(has_text="Charlie").click()
     send(a,'Still connected')
     expect(c.locator('.message-bubble').filter(has_text='Still connected')).to_be_visible()
+    a.get_by_role('button',name='Back to chats').click()
+    a.locator('.chat-row').filter(has_text="Bob").click()
+    a.get_by_role('button',name='Reconnect',exact=True).click()
+    expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=15000)
+    b.get_by_role('button',name='Decline',exact=True).click()
+    expect(a.get_by_role('heading',name='Conversation ended')).to_be_visible()
+    a.get_by_role('button',name='Reconnect',exact=True).click()
+    expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=15000)
+    b.get_by_role('button',name='Accept',exact=True).click()
+    expect(a.get_by_role('textbox',name='Write a message')).to_be_enabled()
+    expect(a.locator('.message-bubble')).to_have_count(2)
+    send(a,'Temporary reconnect, same row')
+    expect(b.locator('.message-bubble').filter(has_text='Temporary reconnect, same row')).to_be_visible()
+    a.get_by_role('button',name='Back to chats').click()
+    expect(a.locator('.chat-row')).to_have_count(2)
+    expect(b.locator('.chat-row')).to_have_count(1)
+    a.locator('.chat-row').filter(has_text='Bob').click()
+    a.get_by_role('button',name='Conversation details').click()
+    a.get_by_role('button',name='Delete session').click()
+    a.get_by_role('button',name='Delete session').click()
+    expect(a.locator('.chat-row')).to_have_count(1)
     assert not errors,errors
-    print('PASS: full viewport, animated mesh, reduced motion, consent, concurrent local sessions, isolated chats, binary transfer, theme/mobile, ephemeral disconnect')
+    print('PASS: full viewport, animated mesh, reduced motion, consent, concurrent local sessions, isolated chats, binary transfer, theme/mobile, local history on disconnect')
     context.close();browser.close()

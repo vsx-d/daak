@@ -38,7 +38,12 @@
   --ink: #f0f2f7;
   --muted: #a8b0bf;
   --chat: #101116;
-  --glass: linear-gradient(180deg, rgba(7, 9, 14, 0.82), rgba(7, 9, 14, 0.68) 54%, rgba(7, 9, 14, 0.56));
+  --glass: linear-gradient(
+    180deg,
+    rgba(7, 9, 14, 0.82),
+    rgba(7, 9, 14, 0.68) 54%,
+    rgba(7, 9, 14, 0.56)
+  );
   --line: rgba(198, 210, 232, 0.14);
   --control: #24272f;
   --surface: #1a1c23;
@@ -160,7 +165,11 @@ svg {
 .ambient-field::after {
   background:
     radial-gradient(ellipse 32% 22% at 61% 24%, #f1f5ff 15%, transparent 100%),
-    radial-gradient(ellipse 34% 22% at 39% 57%, rgba(34, 119, 255, 0.92) 12%, transparent 100%),
+    radial-gradient(
+      ellipse 34% 22% at 39% 57%,
+      rgba(34, 119, 255, 0.92) 12%,
+      transparent 100%
+    ),
     radial-gradient(ellipse 41% 20% at 66% 83%, #95ddff 12%, transparent 100%);
   animation: daak-fluid-current 29s ease-in-out infinite alternate;
 }
@@ -170,26 +179,58 @@ svg {
 :root[data-theme="dark"] .ambient-field::before {
   background:
     radial-gradient(ellipse 33% 28% at 35% 17%, #172b57 0%, transparent 100%),
-    radial-gradient(ellipse 48% 32% at 77% 75%, transparent 25%, #123777 47%, #1a4dee 57%, transparent 88%),
+    radial-gradient(
+      ellipse 48% 32% at 77% 75%,
+      transparent 25%,
+      #123777 47%,
+      #1a4dee 57%,
+      transparent 88%
+    ),
     radial-gradient(ellipse 39% 24% at 18% 63%, #0645dd 0%, transparent 100%),
     linear-gradient(155deg, #080a11 18%, #0b1020 58%, #0a0d15 90%);
 }
 :root[data-theme="dark"] .ambient-field::after {
   background:
-    radial-gradient(ellipse 30% 18% at 67% 37%, rgba(26, 65, 150, 0.55), transparent 100%),
-    radial-gradient(ellipse 31% 17% at 37% 69%, rgba(0, 86, 255, 0.9), transparent 100%),
-    radial-gradient(ellipse 38% 14% at 64% 87%, rgba(34, 119, 255, 0.85), transparent 100%);
+    radial-gradient(
+      ellipse 30% 18% at 67% 37%,
+      rgba(26, 65, 150, 0.55),
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 31% 17% at 37% 69%,
+      rgba(0, 86, 255, 0.9),
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 38% 14% at 64% 87%,
+      rgba(34, 119, 255, 0.85),
+      transparent 100%
+    );
 }
 @keyframes daak-fluid-flow {
-  0% { transform: translate(-8%, -7%) rotate(-12deg) scale(1.02); }
-  36% { transform: translate(9%, 12%) rotate(18deg) scale(1.13); }
-  70% { transform: translate(-11%, 4%) rotate(-8deg) scale(1.06); }
-  100% { transform: translate(8%, -10%) rotate(22deg) scale(1.12); }
+  0% {
+    transform: translate(-8%, -7%) rotate(-12deg) scale(1.02);
+  }
+  36% {
+    transform: translate(9%, 12%) rotate(18deg) scale(1.13);
+  }
+  70% {
+    transform: translate(-11%, 4%) rotate(-8deg) scale(1.06);
+  }
+  100% {
+    transform: translate(8%, -10%) rotate(22deg) scale(1.12);
+  }
 }
 @keyframes daak-fluid-current {
-  0% { transform: translate(10%, 9%) rotate(10deg) scale(1.02); }
-  42% { transform: translate(-13%, -11%) rotate(-17deg) scale(1.16); }
-  100% { transform: translate(12%, -3%) rotate(12deg) scale(1.04); }
+  0% {
+    transform: translate(10%, 9%) rotate(10deg) scale(1.02);
+  }
+  42% {
+    transform: translate(-13%, -11%) rotate(-17deg) scale(1.16);
+  }
+  100% {
+    transform: translate(12%, -3%) rotate(12deg) scale(1.04);
+  }
 }
 :root[data-page-hidden="true"] .ambient-field::before,
 :root[data-page-hidden="true"] .ambient-field::after {
@@ -998,8 +1039,16 @@ svg {
 }
 :root[data-theme="dark"] .send {
   color: #082137;
-  background: radial-gradient(ellipse at 48% 52%, #38b9fb 0%, #4bc7f9 42%, #8bdaff 82%, #b5e6ff 100%);
-  box-shadow: inset 0 0 8px rgba(212, 241, 255, 0.45), 0 3px 12px rgba(34, 119, 255, 0.26);
+  background: radial-gradient(
+    ellipse at 48% 52%,
+    #38b9fb 0%,
+    #4bc7f9 42%,
+    #8bdaff 82%,
+    #b5e6ff 100%
+  );
+  box-shadow:
+    inset 0 0 8px rgba(212, 241, 255, 0.45),
+    0 3px 12px rgba(34, 119, 255, 0.26);
 }
 :root[data-theme="dark"] .send:disabled {
   opacity: 0.6;
@@ -1086,6 +1135,47 @@ svg {
   border-radius: 10px;
   box-shadow: var(--shadow);
   font-size: 13px;
+}
+.incoming-banner {
+  position: absolute;
+  z-index: 8;
+  top: 96px;
+  right: 16px;
+  width: min(370px, calc(100% - 32px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.incoming-banner > svg {
+  color: var(--sidebar-accent);
+}
+.incoming-banner > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.incoming-banner strong {
+  font-size: 13px;
+}
+.incoming-banner span {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.incoming-banner .primary {
+  flex-shrink: 0;
+}
+@media (max-width: 680px) {
+  .incoming-banner {
+    top: max(76px, calc(env(safe-area-inset-top) + 76px));
+  }
 }
 .dialog {
   position: fixed;
@@ -1507,4 +1597,277 @@ button.setting-row:hover {
   .dialog::backdrop {
     backdrop-filter: none;
   }
+}
+
+/* Premium finish: matte reading surface, restrained glass and one action gradient. */
+:root {
+  --action-gradient: radial-gradient(
+    ellipse at 35% 25%,
+    #72c4ff 0%,
+    #6ac9f6 38%,
+    #b8e6fc 100%
+  );
+}
+:root[data-theme="dark"] {
+  background: #191b21;
+  --chat: #191b21;
+  --surface: #242730;
+  --control: #30343e;
+  --incoming: #2b2e37;
+  --outgoing: #294579;
+  --glass: linear-gradient(
+    170deg,
+    rgba(20, 24, 34, 0.82),
+    rgba(26, 31, 44, 0.62)
+  );
+  --muted: #b5bece;
+}
+.brand-mark {
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  width: 37px;
+  height: 37px;
+}
+.brand-mark img,
+.card-mark {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.mascot {
+  width: 112px;
+  height: 112px;
+  filter: drop-shadow(0 12px 16px #226dff30);
+}
+.primary,
+.new-button {
+  background: var(--action-gradient);
+  color: #103662;
+  box-shadow:
+    inset 0 1px 0 #ffffff24,
+    0 2px 5px #0056ff18;
+}
+.primary:hover,
+.new-button:hover {
+  background: var(--action-gradient);
+  filter: brightness(1.09);
+}
+.primary:active,
+.new-button:active,
+.send:active {
+  transform: scale(0.97);
+}
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.avatar i {
+  z-index: 1;
+}
+.identity-card,
+.identity-preview,
+.history-card {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(145deg, #a6cdff66, #e6edff35 60%, #7cb4ff40);
+  backdrop-filter: blur(23px);
+  box-shadow: inset 0 1px 0 #ffffff66;
+}
+:root[data-theme="dark"] :is(.identity-card, .identity-preview, .history-card) {
+  background: linear-gradient(145deg, #3c58975e, #262e424d 60%, #1c567e55);
+  box-shadow: inset 0 1px 0 #ffffff14;
+}
+.identity-card {
+  padding: 18px;
+  margin: 12px 0;
+}
+.identity-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.identity-card-head div {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+}
+.identity-card-head strong {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+.identity-card-head small {
+  color: var(--muted);
+}
+.card-mark {
+  width: 31px;
+  height: 31px;
+}
+.qr-wrap {
+  padding: 10px;
+  margin: 14px auto 0;
+  background: white;
+  border-radius: 13px;
+  width: max-content;
+  max-width: 100%;
+}
+.qr-wrap img {
+  border-radius: 0;
+  max-width: 100%;
+  height: auto;
+}
+.identity-preview {
+  padding: 22px;
+}
+.photo-button {
+  cursor: pointer;
+  position: relative;
+  margin-top: 10px;
+}
+.photo-button input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+}
+.history-card {
+  align-self: center;
+  width: min(420px, 100%);
+  padding: 16px;
+  margin: 12px auto;
+}
+.history-card p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.typing-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 0;
+}
+.typing-indicator span {
+  display: flex;
+  gap: 4px;
+  background: var(--incoming);
+  border-radius: 12px;
+  padding: 10px;
+}
+.typing-indicator i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: typing-dot 1.2s infinite alternate;
+}
+.typing-indicator i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.typing-indicator i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+@keyframes typing-dot {
+  0%,
+  30% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  75%,
+  100% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+.onboarding-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--chat) 72%, transparent);
+  backdrop-filter: blur(24px);
+}
+.onboarding-card {
+  width: min(410px, 100%);
+  padding: 36px 30px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+}
+.onboarding-mark {
+  width: 76px;
+  height: 76px;
+  display: block;
+  margin: 0 auto 18px;
+}
+.onboarding-card h1 {
+  font-size: 29px;
+  letter-spacing: -0.045em;
+  margin: 0;
+  text-align: center;
+}
+.onboarding-card p {
+  color: var(--muted);
+  text-align: center;
+  margin: 8px 0 25px;
+}
+.onboarding-card input {
+  width: 100%;
+  padding: 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--control);
+  color: var(--ink);
+  font: inherit;
+}
+.onboarding-card small {
+  display: block;
+  text-align: center;
+  color: var(--muted);
+  margin-top: 16px;
+  font-size: 12px;
+}
+.fluid-button,
+.fluid-button:hover {
+  background:
+    radial-gradient(ellipse at 10% 25%, #d1efff 0%, transparent 52%),
+    radial-gradient(ellipse at 78% 80%, #86e0f7, transparent 55%),
+    linear-gradient(115deg, #a9c8ff, #69a7fa, #d8ecff);
+  background-size: 200% 200%;
+  animation: daak-fluid 7s ease-in-out infinite alternate;
+  color: #092c60;
+  min-height: 48px;
+  border: 1px solid #b3dcff;
+}
+@keyframes daak-fluid {
+  from {
+    background-position: 0% 10%;
+  }
+  to {
+    background-position: 100% 90%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fluid-button,
+  .typing-indicator i {
+    animation: none;
+  }
+}
+
+.primary,
+.new-button {
+  border: 1px solid #afd6ff80;
+}
+:root[data-theme="dark"] .primary,
+:root[data-theme="dark"] .new-button {
+  border-color: #b2e2ff55;
 }

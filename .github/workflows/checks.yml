@@ -26,7 +26,28 @@ jobs:
       - name: Browser integration
         run: |
           python -m http.server 4173 --bind 127.0.0.1 --directory dist &
+          web=$!
+          trap 'kill "$web" 2>/dev/null || true' EXIT
           python -u tests/browser_smoke.py
+      - name: Permanent WebRTC and recovery integration
+        run: |
+          npm run build -- --mode integration --outDir dist-integration
+          node tests/signaling.mjs &
+          signal=$!
+          python -m http.server 4174 --bind 127.0.0.1 --directory dist-integration &
+          web=$!
+          trap 'kill "$signal" "$web" 2>/dev/null || true' EXIT
+          python -u tests/network_smoke.py
+      - name: Permanent state-machine regression (simulated transport)
+        if: always()
+        run: |
+          npm run build -- --mode simulation --outDir dist-simulation
+          node tests/simulated-signaling.mjs &
+          signal=$!
+          python -m http.server 4174 --bind 127.0.0.1 --directory dist-simulation &
+          web=$!
+          trap 'kill "$signal" "$web" 2>/dev/null || true' EXIT
+          DAAK_SIMULATION=1 python -u tests/network_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

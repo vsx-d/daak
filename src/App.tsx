@@ -18,7 +18,6 @@ import {
   Image as ImageIcon,
   Info,
   Link2,
-  Mail,
   MessageCircle,
   MoreHorizontal,
   Paperclip,
@@ -44,7 +43,14 @@ import { engine, useApp } from "./store";
 import { contactLink } from "./engine/protocol";
 import type { Contact, SessionView, FileView, Presence } from "./engine/types";
 
-type DialogKind = "connect" | "settings" | "add" | "details" | null;
+type DialogKind =
+  | "profile"
+  | "delete"
+  | "connect"
+  | "settings"
+  | "add"
+  | "details"
+  | null;
 const stateLabels: Record<SessionView["state"], string> = {
   connecting: "Connecting…",
   verifying: "Verifying identity…",
@@ -70,10 +76,12 @@ function Avatar({
   name,
   online = false,
   large = false,
+  image,
 }: {
   name: string;
   online?: boolean;
   large?: boolean;
+  image?: string;
 }) {
   const initials =
     name
@@ -88,7 +96,7 @@ function Avatar({
       className={`avatar avatar-${index} ${large ? "avatar-large" : ""}`}
       aria-hidden="true"
     >
-      {initials}
+      {image ? <img src={image} alt="" /> : initials}
       {online && <i />}
     </span>
   );
@@ -123,7 +131,7 @@ function Brand() {
   return (
     <div className="brand">
       <span className="brand-mark">
-        <Mail size={19} strokeWidth={2.25} />
+        <img src={import.meta.env.BASE_URL + "favicon.svg"} alt="" />
       </span>
       <span>
         daak<span className="wordmark-dot">.</span>
@@ -200,16 +208,43 @@ function FooterState({
 function Composer({ session }: { session: SessionView }) {
   const draft = useApp((s) => s.drafts[session.id] || "");
   const update = useApp((s) => s.draft);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
   const allowed = session.state === "connected";
   const send = () => {
-    if (engine.sendMessage(session.id, draft)) update(session.id, "");
+    const source = inputRef.current?.getBoundingClientRect();
+    if (engine.sendMessage(session.id, draft)) {
+      update(session.id, "");
+      if (source && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+        requestAnimationFrame(() => {
+          const bubble = [
+            ...document.querySelectorAll<HTMLElement>(
+              ".message-row.out .message-bubble",
+            ),
+          ].at(-1);
+          if (!bubble) return;
+          const r = bubble.getBoundingClientRect();
+          bubble.animate(
+            [
+              {
+                transform: `translate(${source.left - r.left}px,${source.top - r.top}px) scale(${Math.min(1.6, source.width / r.width)},.85)`,
+                transformOrigin: "top left",
+                opacity: 0.45,
+              },
+              { transform: "none", opacity: 1 },
+            ],
+            { duration: 330, easing: "cubic-bezier(.2,.8,.2,1)" },
+          );
+        });
+    }
   };
   return (
     <div className="composer-area">
       {allowed && session.error && (
-        <div role="status" className="error">{session.error}</div>
+        <div role="status" className="error">
+          {session.error}
+        </div>
       )}
       <form
         className="composer"
@@ -219,6 +254,7 @@ function Composer({ session }: { session: SessionView }) {
         }}
       >
         <textarea
+          ref={inputRef}
           aria-label="Write a message"
           placeholder={
             allowed ? `Message ${session.name}…` : "Connect to send a message"
@@ -227,7 +263,11 @@ function Composer({ session }: { session: SessionView }) {
           value={draft}
           disabled={!allowed}
           rows={2}
-          onChange={(e) => update(session.id, e.target.value)}
+          onChange={(e) => {
+            update(session.id, e.target.value);
+            engine.typing(session.id, !!e.target.value.trim());
+          }}
+          onBlur={() => engine.typing(session.id, false)}
           onKeyDown={(e) => {
             if (
               e.key === "Enter" &&
@@ -292,7 +332,7 @@ function Composer({ session }: { session: SessionView }) {
         </div>
       </form>
       <div className="composer-caption">
-        <LockKeyhole size={12} /> Messages are kept in this session only
+        <LockKeyhole size={12} /> History saved on this device
         {session.files?.available && (
           <span className="file-limit">
             {" "}
@@ -430,6 +470,8 @@ function Chat({
     session?.id,
     session?.messages.length,
     session?.files?.state?.phase,
+    session?.historyRequest,
+    session?.typing,
     sticky,
   ]);
   if (!session && !contact)
@@ -437,10 +479,11 @@ function Chat({
       <main className="conversation empty-chat">
         <div className="empty-center">
           <div className="empty-illustration">
-            <div className="bubble-shape">
-              <span />
-              <span />
-            </div>
+            <img
+              className="mascot"
+              src={import.meta.env.BASE_URL + "favicon.svg"}
+              alt=""
+            />
             <span className="orbit orbit-one" />
             <span className="orbit orbit-two" />
           </div>
@@ -472,7 +515,11 @@ function Chat({
         >
           <ArrowLeft size={22} />
         </IconButton>
-        <Avatar name={name} online={active} />
+        <Avatar
+          name={name}
+          image={session?.avatar ?? contact?.avatar}
+          online={active}
+        />
         <div className="chat-title">
           <h1>{name}</h1>
           <div className="chat-subtitle">
@@ -558,15 +605,20 @@ function Chat({
               {session?.error || "This contact needs to be online to connect."}
             </p>
             <button className="primary" onClick={onConnect}>
-              <Link2 size={16} /> Connect
+              <Link2 size={16} /> {session ? "Reconnect" : "Connect"}
             </button>
+            {session?.archived && (
+              <small>
+                Temporary code is unverified. Reconnecting starts a new chat.
+              </small>
+            )}
           </div>
         ) : (
           <>
             <div className="session-notice">
               <LockKeyhole size={13} />
-              {session.verified ? "Verified identity · " : ""}Session messages
-              are temporary
+              {session.verified ? "Verified identity · " : ""}History is stored
+              on this device
             </div>
             {session.state !== "connected" && (
               <div className="chat-state compact">
@@ -574,7 +626,13 @@ function Chat({
                 <h2>{status}</h2>
                 <p>
                   {session.error ||
-                    "The other person must approve the connection."}
+                    (session.state === "verifying"
+                      ? "Checking the other browser’s permanent identity."
+                      : session.state === "connecting"
+                        ? "Opening a secure connection to the other browser."
+                        : session.state === "reconnecting"
+                          ? "Restoring your existing conversation."
+                          : "The other person must approve the connection.")}
                 </p>
                 <button
                   className="secondary"
@@ -593,18 +651,58 @@ function Chat({
                   <p>Your conversation starts here.</p>
                 </div>
               )}
-            {session.messages.map((m) => (
-              <div className={`message-row ${m.direction}`} key={m.id}>
-                <div className="message-group">
-                  <div className="message-bubble">{m.text}</div>
-                  <span className="message-time">{time(m.at)}</span>
-                </div>
-              </div>
-            ))}
-            {session.files?.state && (
-              <TransferCard session={session} view={session.files} />
-            )}
           </>
+        )}
+        {session?.messages.map((m) => (
+          <div className={`message-row ${m.direction}`} key={m.id}>
+            <div className="message-group">
+              <div className="message-bubble">{m.text}</div>
+              <span className="message-time">{time(m.at)}</span>
+            </div>
+          </div>
+        ))}
+
+        {session?.files?.state && (
+          <TransferCard session={session} view={session.files} />
+        )}
+        {session?.historyRequest && session.state === "connected" && (
+          <div className="history-card" role="status">
+            <strong>{name} requests chat history</strong>
+            <p>
+              Share up to 400 messages from this conversation? This sends copies
+              to their device.{" "}
+              {!session.verified && "This temporary identity is not verified."}
+            </p>
+            <div className="button-row">
+              <button
+                className="primary"
+                onClick={() => engine.respondHistory(session.id, true)}
+              >
+                Share history
+              </button>
+              <button
+                className="secondary"
+                onClick={() => engine.respondHistory(session.id, false)}
+              >
+                Decline history
+              </button>
+            </div>
+          </div>
+        )}
+        {session?.typing && active && (
+          <div className="typing-indicator" role="status">
+            <span>
+              <i />
+              <i />
+              <i />
+            </span>
+            {name} is typing…
+          </div>
+        )}
+        {session?.historyStatus && (
+          <div className="session-notice" role="status">
+            {session.historyStatus}
+          </div>
         )}
       </div>
       {session &&
@@ -629,6 +727,7 @@ function ConnectDialog({
   initialCode?: string;
 }) {
   const identity = useApp((s) => s.snapshot.identity);
+  const profile = useApp((s) => s.snapshot.profile);
   const [code, setCode] = useState(initialCode);
   const [qr, setQr] = useState("");
   const [error, setError] = useState("");
@@ -640,7 +739,7 @@ function ConnectDialog({
     if (link)
       QRCode.toDataURL(link, {
         width: 220,
-        margin: 2,
+        margin: 4,
         errorCorrectionLevel: "M",
         color: { dark: "#111D33", light: "#FFFFFF" },
       })
@@ -749,12 +848,26 @@ function ConnectDialog({
         </>
       ) : (
         <>
-          <div className="qr-wrap">
-            {qr ? (
-              <img alt="Your permanent contact QR code" src={qr} />
-            ) : (
-              <span className="spinner" />
-            )}
+          <div className="identity-card">
+            <div className="identity-card-head">
+              <Avatar name={profile.name} image={profile.avatar} />
+              <div>
+                <strong>{profile.name}</strong>
+                <small>Daak contact card</small>
+              </div>
+              <img
+                className="card-mark"
+                src={import.meta.env.BASE_URL + "favicon.svg"}
+                alt=""
+              />
+            </div>
+            <div className="qr-wrap">
+              {qr ? (
+                <img alt="Your permanent contact QR code" src={qr} />
+              ) : (
+                <span className="spinner" />
+              )}
+            </div>
           </div>
           <p className="field-help">
             Your public contact link lets others save you as a contact. Your
@@ -905,7 +1018,8 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="setting-row">
           <LockKeyhole size={20} />
           <span>
-            Chat history<small>Temporary, not saved to disk</small>
+            Chat history
+            <small>Saved locally; sharing requires permission</small>
           </span>
         </div>
         <h3>Network</h3>
@@ -1020,20 +1134,33 @@ function DetailsDialog({
   onClose,
   onAdd,
   onRemove,
+  onDelete,
 }: {
   session?: SessionView;
   contact?: Contact;
   onClose: () => void;
   onAdd: (pub: string) => void;
   onRemove: () => void;
+  onDelete: () => void;
 }) {
   const name = session?.name || contact?.name || "Contact";
   return (
     <Modal title="Conversation details" onClose={onClose}>
       <div className="profile">
-        <Avatar name={name} large online={session?.state === "connected"} />
+        <Avatar
+          name={name}
+          image={session?.avatar ?? contact?.avatar}
+          large
+          online={session?.state === "connected"}
+        />
         <h2>{name}</h2>
         <p>{session ? stateLabels[session.state] : "Saved contact"}</p>
+        {(session?.profileName ?? contact?.profileName) &&
+          (session?.profileName ?? contact?.profileName) !== name && (
+            <small>
+              Username: {session?.profileName ?? contact?.profileName}
+            </small>
+          )}
       </div>
       <div className="detail-list">
         <div>
@@ -1066,7 +1193,7 @@ function DetailsDialog({
         </div>
         <div>
           <span>Chat history</span>
-          <strong>Temporary</strong>
+          <strong>On this device</strong>
         </div>
         {session?.files?.budget?.restricted && (
           <div>
@@ -1075,6 +1202,26 @@ function DetailsDialog({
           </div>
         )}
       </div>
+      {session?.state === "connected" && (
+        <button
+          className="primary full"
+          disabled={
+            !session.historySupported ||
+            session.historyStatus === "Waiting for permission…"
+          }
+          onClick={() => {
+            engine.requestHistory(session.id);
+            onClose();
+          }}
+        >
+          Request chat history
+        </button>
+      )}
+      {session && (
+        <button className="danger full" onClick={onDelete}>
+          <Trash2 size={16} /> Delete session
+        </button>
+      )}
       {session?.pub && !contact && (
         <button className="secondary full" onClick={() => onAdd(session.pub!)}>
           <ContactRound size={16} /> Save contact
@@ -1085,6 +1232,197 @@ function DetailsDialog({
           <Trash2 size={16} /> Remove saved contact
         </button>
       )}
+    </Modal>
+  );
+}
+
+function Onboarding() {
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  return (
+    <div className="onboarding-overlay">
+      <form
+        className="onboarding-card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          try {
+            engine.setProfile(name);
+          } catch (e) {
+            setError((e as Error).message);
+          }
+        }}
+      >
+        <img
+          className="onboarding-mark"
+          src={import.meta.env.BASE_URL + "favicon.svg"}
+          alt="Daak"
+        />
+        <h1>Welcome to Daak.</h1>
+        <p>Choose the name people will see when you connect.</p>
+        <label className="field-label" htmlFor="welcome-name">
+          Username
+        </label>
+        <input
+          autoFocus
+          id="welcome-name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={48}
+          required
+          placeholder="Your name"
+          autoComplete="nickname"
+        />
+        <button
+          className="primary full fluid-button"
+          type="submit"
+          disabled={!name.trim()}
+        >
+          Start chatting <ArrowUpRight size={18} />
+        </button>
+        {error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        <small>
+          No account required. Your profile stays on this device until you
+          connect.
+        </small>
+      </form>
+    </div>
+  );
+}
+async function profileImage(file: File) {
+  if (
+    !/^image\/(jpeg|png|webp|gif|avif)$/.test(file.type) ||
+    file.size > 15 * 1024 * 1024
+  )
+    throw Error("Choose a supported image under 15 MB.");
+  const bitmap = await createImageBitmap(file);
+  try {
+    const c = document.createElement("canvas");
+    c.width = c.height = 160;
+    const ctx = c.getContext("2d");
+    if (!ctx) throw Error("Unable to process image.");
+    const side = Math.min(bitmap.width, bitmap.height);
+    ctx.fillStyle = "#e3e7fc";
+    ctx.fillRect(0, 0, 160, 160);
+    ctx.drawImage(
+      bitmap,
+      (bitmap.width - side) / 2,
+      (bitmap.height - side) / 2,
+      side,
+      side,
+      0,
+      0,
+      160,
+      160,
+    );
+    return c.toDataURL("image/jpeg", 0.72);
+  } finally {
+    bitmap.close();
+  }
+}
+function ProfileDialog({
+  onClose,
+  onShare,
+}: {
+  onClose: () => void;
+  onShare: () => void;
+}) {
+  const profile = useApp((s) => s.snapshot.profile);
+  const [name, setName] = useState(profile.name),
+    [avatar, setAvatar] = useState(profile.avatar),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  return (
+    <Modal title="My identity" onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          try {
+            engine.setProfile(name, avatar);
+            onClose();
+          } catch (e) {
+            setError((e as Error).message);
+          }
+        }}
+      >
+        <div className="profile identity-preview">
+          <Avatar name={name} image={avatar} large />
+          <h2>{name}</h2>
+          <label className="secondary photo-button">
+            Change photo
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+              disabled={busy}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                setBusy(true);
+                try {
+                  setAvatar(await profileImage(f));
+                  setError("");
+                } catch (e) {
+                  setError((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          </label>
+          {avatar && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setAvatar(undefined)}
+            >
+              Remove photo
+            </button>
+          )}
+        </div>
+        <label className="field-label" htmlFor="profile-name">
+          Username
+        </label>
+        <input
+          id="profile-name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={48}
+          required
+        />
+        <p className="field-help">
+          Your photo and name are shared only after a connection is accepted.
+        </p>
+        <button
+          className="primary full"
+          disabled={busy || !name.trim()}
+          type="submit"
+        >
+          Save profile
+        </button>
+        <button
+          type="button"
+          className="secondary full"
+          disabled={busy || !name.trim()}
+          onClick={() => {
+            try {
+              engine.setProfile(name, avatar);
+              onShare();
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          }}
+        >
+          <QrCode size={17} /> Share identity
+        </button>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+      </form>
     </Modal>
   );
 }
@@ -1104,18 +1442,26 @@ export function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [removePending, setRemovePending] = useState(false);
-  const session = snap.sessions.find((s) => s.id === selected);
+  const session =
+    snap.sessions.find((s) => s.id === selected) ??
+    snap.sessions.find((s) => s.remoteId === selected);
   const contact = snap.contacts.find(
     (c) => c.id === selected || c.id === session?.remoteId,
   );
   const activeCount = snap.sessions.filter(
     (s) => !["closed", "failed"].includes(s.state),
   ).length;
+  const incomingRequest = snap.sessions.find(
+    (s) => s.state === "incoming" && (s.id !== session?.id || !mobileChat),
+  );
+  const historyNotice = snap.sessions.find(
+    (s) => s.historyRequest && s.id !== session?.id,
+  );
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#101116" : "#0056ff");
+      ?.setAttribute("content", theme === "dark" ? "#191b21" : "#0056ff");
   }, [theme]);
   useEffect(() => {
     engine.setPresenceVisible(true);
@@ -1127,7 +1473,8 @@ export function App() {
     };
     syncVisibility();
     document.addEventListener("visibilitychange", syncVisibility);
-    return () => document.removeEventListener("visibilitychange", syncVisibility);
+    return () =>
+      document.removeEventListener("visibilitychange", syncVisibility);
   }, []);
   useEffect(() => {
     const read = () => {
@@ -1142,10 +1489,19 @@ export function App() {
   }, []);
   useEffect(() => {
     const incoming = snap.sessions.find((s) => s.state === "incoming");
-    if (incoming && !selected) {
+    if (
+      incoming &&
+      (!session || ["closed", "failed"].includes(session.state))
+    ) {
+      setView("chats");
       select(incoming.id);
+      // The pairing dialog is often still open on the receiving browser.
+      if (dialog === "connect") setDialog(null);
     }
-  }, [snap.sessions, selected, select]);
+    if (incoming && session?.id === incoming.id && dialog === "connect") {
+      setDialog(null);
+    }
+  }, [snap.sessions, session, select, setView, dialog]);
   const openConnect = () => {
     setInitialCode("");
     setDialog("connect");
@@ -1162,10 +1518,18 @@ export function App() {
   };
   const openSession = async () => {
     setError("");
-    if (contact) {
+    const target =
+      contact ??
+      (session?.pub && session.remoteId.startsWith("gl2-")
+        ? { id: session.remoteId, pub: session.pub, name: session.name }
+        : session?.remoteId.startsWith("vchat-") &&
+            snap.identity.mode === "temporary"
+          ? session.remoteId.slice(6)
+          : undefined);
+    if (target) {
       setBusy(true);
       try {
-        const id = await engine.connect(contact);
+        const id = await engine.connect(target);
         setView("chats");
         select(id);
       } catch (e) {
@@ -1187,7 +1551,10 @@ export function App() {
   return (
     <div className="app-background">
       <div className="ambient-field" aria-hidden="true" />
-      <div className={`app-shell ${mobileChat ? "mobile-chat-open" : ""}`}>
+      <div
+        className={`app-shell ${mobileChat ? "mobile-chat-open" : ""}`}
+        inert={!snap.profile.name}
+      >
         <aside className="sidebar">
           <header className="sidebar-header">
             <Brand />
@@ -1260,12 +1627,18 @@ export function App() {
                     aria-pressed={selected === s.id}
                     onClick={() => select(s.id)}
                   >
-                    <Avatar name={s.name} online={s.state === "connected"} />
+                    <Avatar
+                      name={s.name}
+                      image={s.avatar}
+                      online={s.state === "connected"}
+                    />
                     <div className="chat-row-content">
                       <strong>{s.name}</strong>
                       <small>
                         {s.state === "connected"
-                          ? s.messages.at(-1)?.text || "Connected"
+                          ? s.typing
+                            ? "Typing…"
+                            : s.messages.at(-1)?.text || "Connected"
                           : stateLabels[s.state]}
                       </small>
                     </div>
@@ -1291,20 +1664,25 @@ export function App() {
               )
             ) : contacts.length ? (
               contacts.map((c) => {
-                const live = snap.sessions.find(
-                  (s) => s.remoteId === c.id && s.state === "connected",
-                );
-                const presence: Presence = live
-                  ? "online"
-                  : snap.presence[c.id] || "unknown";
+                const existing = snap.sessions.find((s) => s.remoteId === c.id);
+                const presence: Presence =
+                  existing?.state === "connected"
+                    ? "online"
+                    : snap.presence[c.id] || "unknown";
                 return (
                   <button
                     key={c.id}
-                    className={`chat-row ${selected === c.id || selected === live?.id ? "selected" : ""}`}
-                    onClick={() => select(live?.id ?? c.id)}
-                    aria-pressed={selected === c.id || selected === live?.id}
+                    className={`chat-row ${selected === c.id || selected === existing?.id ? "selected" : ""}`}
+                    onClick={() => select(existing?.id ?? c.id)}
+                    aria-pressed={
+                      selected === c.id || selected === existing?.id
+                    }
                   >
-                    <Avatar name={c.name} online={presence === "online"} />
+                    <Avatar
+                      name={c.name}
+                      image={c.avatar}
+                      online={presence === "online"}
+                    />
                     <div className="chat-row-content">
                       <strong>{c.name}</strong>
                       <small>
@@ -1336,15 +1714,17 @@ export function App() {
             )}
           </div>
           <footer className="sidebar-footer">
-            <button className="my-identity" onClick={openConnect}>
-              <Avatar name="You" />
+            <button
+              className="my-identity"
+              onClick={() => setDialog("profile")}
+            >
+              <Avatar
+                name={snap.profile.name || "You"}
+                image={snap.profile.avatar}
+              />
               <span>
                 <strong>My identity</strong>
-                <small>
-                  {snap.identity.mode === "temporary"
-                    ? snap.identity.code
-                    : "Permanent identity"}
-                </small>
+                <small>{snap.profile.name || "Set your username"}</small>
               </span>
               <QrCode size={18} />
             </button>
@@ -1355,6 +1735,11 @@ export function App() {
           </footer>
         </aside>
         <div className="chat-region">
+          {snap.storageError && (
+            <div className="inline-error" role="alert">
+              {snap.storageError}
+            </div>
+          )}
           {error && (
             <div className="inline-error" role="alert">
               {error}
@@ -1378,8 +1763,74 @@ export function App() {
             onAdd={openAdd}
           />
         </div>
+        {historyNotice && !incomingRequest && (
+          <div className="incoming-banner" role="status">
+            <Info size={20} />
+            <div>
+              <strong>History request</strong>
+              <span>{historyNotice.name}</span>
+            </div>
+            <button
+              className="primary"
+              onClick={() => {
+                setView("chats");
+                select(historyNotice.id);
+              }}
+            >
+              Review
+            </button>
+          </div>
+        )}
+        {incomingRequest && (
+          <div className="incoming-banner" role="status">
+            <ShieldCheck size={20} aria-hidden="true" />
+            <div>
+              <strong>Connection request</strong>
+              <span>
+                {incomingRequest.name}
+                {incomingRequest.verified ? " · Verified identity" : ""}
+              </span>
+            </div>
+            <button
+              className="primary"
+              onClick={() => {
+                setView("chats");
+                select(incomingRequest.id);
+              }}
+            >
+              Review
+            </button>
+          </div>
+        )}
       </div>
-      {dialog === "connect" && (
+      {!snap.profile.name && <Onboarding />}
+      {snap.profile.name && dialog === "profile" && (
+        <ProfileDialog onClose={close} onShare={openConnect} />
+      )}
+      {dialog === "delete" && session && (
+        <Modal title="Delete session?" onClose={close}>
+          <p className="dialog-copy">
+            Disconnect and permanently delete this conversation on this device?
+            This does not delete the other person’s copy or your saved contact.
+          </p>
+          <div className="button-row">
+            <button
+              className="danger"
+              onClick={() => {
+                engine.dismiss(session.id);
+                close();
+                useApp.setState({ selected: null, mobileChat: false });
+              }}
+            >
+              Delete session
+            </button>
+            <button className="secondary" onClick={close}>
+              Cancel
+            </button>
+          </div>
+        </Modal>
+      )}
+      {snap.profile.name && dialog === "connect" && (
         <ConnectDialog
           initialCode={initialCode}
           onClose={close}
@@ -1389,7 +1840,7 @@ export function App() {
           }}
         />
       )}
-      {dialog === "add" && (
+      {snap.profile.name && dialog === "add" && (
         <AddDialog
           initial={importValue}
           onClose={close}
@@ -1406,6 +1857,7 @@ export function App() {
           contact={contact}
           onClose={close}
           onAdd={openAdd}
+          onDelete={() => setDialog("delete")}
           onRemove={() => {
             setRemovePending(true);
             setDialog(null);

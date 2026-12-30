@@ -14,6 +14,8 @@ export interface Contact {
   id: string;
   name: string;
   pub: string;
+  avatar?: string;
+  profileName?: string;
 }
 export interface Message {
   id: string;
@@ -57,6 +59,13 @@ export interface SessionView {
   rtt?: number;
   error?: string;
   files?: FileView;
+  avatar?: string;
+  profileName?: string;
+  typing?: boolean;
+  historyRequest?: string;
+  historyStatus?: string;
+  historySupported?: boolean;
+  archived?: boolean;
 }
 export interface IdentityView {
   mode: Mode;
@@ -68,6 +77,8 @@ export interface IdentityView {
 }
 export interface EngineSnapshot {
   identity: IdentityView;
+  profile: { name: string; avatar?: string };
+  storageError?: string;
   sessions: SessionView[];
   contacts: Contact[];
   presence: Record<string, Presence>;

@@ -1,3 +1,13 @@
+import {
+  readProfile,
+  writeProfile,
+  readHistory,
+  writeHistory,
+  cleanName,
+  validAvatar,
+  cleanMessage,
+  type History,
+} from "./local-data";
 import Peer, { util, type DataConnection, type PeerJSOption } from "peerjs";
 import {
   identityProtocol,
@@ -23,6 +33,7 @@ import {
 } from "./recovery";
 import type {
   Contact,
+  Message,
   EngineSnapshot,
   IdentityView,
   SessionView,
@@ -59,6 +70,10 @@ type Session = {
   lastPong: number;
   pingId: number;
   localSeek?: string;
+  owner: string;
+  typingAt?: number;
+  typingTimer?: ReturnType<typeof setTimeout>;
+  historyOutgoing?: string;
 };
 const CONTACTS = "daak.contacts.v1";
 const codeRoute = (code: string) => "vchat-" + code;
@@ -92,6 +107,10 @@ export class DaakEngine {
   private bus?: BroadcastChannel;
   private sessions = new Map<string, Session>();
   private contacts: Contact[] = [];
+  private profile = readProfile();
+  private storageError?: string;
+  private savedRows = new Map<string, string>();
+  private deletedRows = new Set<string>();
   private presence: Record<string, Presence> = {};
   private listeners = new Set<(state: EngineSnapshot) => void>();
   private heartbeat?: ReturnType<typeof setInterval>;
@@ -126,6 +145,8 @@ export class DaakEngine {
   snapshot(): EngineSnapshot {
     return {
       identity: { ...this.identity },
+      profile: { ...this.profile },
+      storageError: this.storageError,
       sessions: [...this.sessions.values()].map((s) => ({
         ...s.view,
         messages: [...s.view.messages],
@@ -150,6 +171,17 @@ export class DaakEngine {
   }
   private options(): PeerJSOption {
     const base = util.defaultConfig;
+    // The integration build uses a loopback-only PeerServer and actual WebRTC.
+    // Normal builds continue to use the public PeerJS signaling service.
+    if (import.meta.env.MODE === "integration") {
+      return {
+        host: "127.0.0.1",
+        port: 9000,
+        path: "/daak",
+        secure: false,
+        config: { ...base, iceServers: [], iceTransportPolicy: "all" },
+      };
+    }
     const iceServers =
       this.turn ??
       base?.iceServers?.map((server) => {
@@ -188,7 +220,13 @@ export class DaakEngine {
           try {
             const id = await identityProtocol.idFor(c.pub);
             if (!this.contacts.some((x) => x.id === id))
-              this.contacts.push({ id, pub: c.pub, name: c.name.slice(0, 48) });
+              this.contacts.push({
+                id,
+                pub: c.pub,
+                name: c.name.slice(0, 48),
+                avatar: validAvatar(c.avatar) ? c.avatar : undefined,
+                profileName: cleanName(c.profileName),
+              });
           } catch {
             /* invalid contact */
           }
@@ -217,6 +255,13 @@ export class DaakEngine {
     } catch {
       /* network only */
     }
+    for (const row of readHistory()) {
+      const s = this.make(row.remoteId, false, row.pub, row);
+      s.view.state = "closed";
+      s.view.archived = !isPermanent(row.remoteId);
+      this.savedRows.set(row.id, JSON.stringify(this.historyRow(s)));
+    }
+    this.emit();
     this.heartbeat = setInterval(() => this.tick(), 1000);
     document.addEventListener("visibilitychange", this.foreground);
     window.addEventListener("online", this.online);
@@ -323,6 +368,7 @@ export class DaakEngine {
       p.on("close", () => {
         if (this.peer === p) {
           this.identity.status = "offline";
+          this.closePresence();
           this.emit();
           this.scheduleSignal();
         }
@@ -425,10 +471,21 @@ export class DaakEngine {
     if (!n) throw Error("Enter a contact name.");
     if (this.contacts.length >= 200 && !this.contacts.some((c) => c.id === id))
       throw Error("Contact limit reached.");
-    const item = { id, pub, name: n };
+    const prior = this.contacts.find((c) => c.id === id);
+    const view = [...this.sessions.values()].find(
+      (s) => s.view.remoteId === id,
+    )?.view;
+    const item = {
+      id,
+      pub,
+      name: n,
+      avatar: view?.avatar ?? prior?.avatar,
+      profileName: view?.profileName ?? prior?.profileName,
+    };
     this.persistContacts([...this.contacts.filter((c) => c.id !== id), item]);
     for (const s of this.sessions.values())
       if (s.view.remoteId === id) s.view.name = n;
+    this.persistHistory();
     this.emit();
     return item;
   }
@@ -440,24 +497,64 @@ export class DaakEngine {
   private find(route: string) {
     return this.live().find((s) => s.view.remoteId === route);
   }
-  private make(route: string, incoming: boolean, expectedPub?: string) {
-    if (this.live().length >= MAX_SESSIONS)
+  private make(
+    route: string,
+    incoming: boolean,
+    expectedPub?: string,
+    restored?: History,
+  ) {
+    if (!restored && this.live().length >= MAX_SESSIONS)
       throw Error("Too many active chats. End a session first.");
-    const id = randomHex();
+    const saved = this.contacts.find((c) => c.id === route);
+    // A conversation row belongs to a peer, not to an individual transport.
+    // A fresh connection still needs consent. Temporary archives are never reused.
+    const previous = [...this.sessions.values()].find(
+      (s) =>
+        !restored &&
+        s.view.remoteId === route &&
+        !s.view.archived &&
+        (isPermanent(route) || s.owner === this.identity.code) &&
+        !LIVE.has(s.view.state),
+    );
+    if (previous) {
+      previous.expectedPub = expectedPub ?? saved?.pub ?? previous.expectedPub;
+      previous.view = {
+        id: previous.view.id,
+        remoteId: route,
+        name: saved?.name ?? previous.view.name,
+        state: "connecting",
+        verified: false,
+        pub: previous.view.pub,
+        incoming,
+        messages: previous.view.messages,
+        avatar: previous.view.avatar,
+        profileName: previous.view.profileName,
+        route: "unknown",
+      };
+      previous.lastPong = performance.now();
+      this.emit();
+      return previous;
+    }
+    const id = restored?.id ?? randomHex();
     const s: Session = {
+      owner:
+        restored?.owner ??
+        (isPermanent(route) ? "permanent" : this.identity.code),
       view: {
         id,
         remoteId: route,
-        name:
-          this.contacts.find((c) => c.id === route)?.name || routeName(route),
-        state: "connecting",
+        name: saved?.name || restored?.name || routeName(route),
+        state: restored ? "closed" : "connecting",
         verified: false,
         incoming,
-        messages: [],
+        pub: restored?.pub,
+        avatar: restored?.avatar ?? saved?.avatar,
+        profileName: restored?.profileName ?? saved?.profileName,
+        messages: restored?.messages ?? [],
         route: "unknown",
       },
       generation: 0,
-      expectedPub,
+      expectedPub: expectedPub ?? saved?.pub,
       pings: new Map(),
       lastPong: performance.now(),
       pingId: 0,
@@ -536,9 +633,35 @@ export class DaakEngine {
     }
     this.dialNetwork(s, resuming);
   }
-  private dialNetwork(s: Session, resuming: boolean) {
+  private dialNetwork(
+    s: Session,
+    resuming: boolean,
+    deadline = Math.min(
+      Date.now() + 10_000,
+      resuming ? (s.recovery?.until ?? Infinity) : Infinity,
+    ),
+  ) {
+    if (!this.sessions.has(s.view.id) || !LIVE.has(s.view.state) || s.link)
+      return;
     if (!this.peer?.open || this.peer.disconnected) {
-      this.lost(s, "Signaling unavailable. Try again or use another network.");
+      if (Date.now() >= deadline) {
+        this.lost(
+          s,
+          "Signaling unavailable. Try again or use another network.",
+        );
+        return;
+      }
+      // setMode() starts registration asynchronously. An online presence
+      // probe does not mean our new messaging route is registered yet.
+      if (
+        !resuming &&
+        s.view.error !== "Registering with the signaling server…"
+      ) {
+        s.view.error = "Registering with the signaling server…";
+        this.emit();
+      }
+      clearTimeout(s.timer);
+      s.timer = setTimeout(() => this.dialNetwork(s, resuming, deadline), 150);
       return;
     }
     try {
@@ -636,10 +759,26 @@ export class DaakEngine {
       });
       return;
     }
+    if (
+      m.kind === "daak-local-ready" &&
+      existing?.view.incoming &&
+      existing.link?.owner.local &&
+      existing.link.owner.id === m.id &&
+      existing.view.state === "connecting"
+    ) {
+      this.afterAuth(existing, existing.link);
+      return;
+    }
     if (!existing || existing.localSeek !== m.id) return;
     if (m.kind === "found") {
       existing.localSeek = undefined;
       this.attachLocal(existing, m.id, !!existing.recovery);
+      this.bus?.postMessage({
+        to: m.from,
+        from: this.identity.code,
+        id: m.id,
+        kind: "daak-local-ready",
+      });
     } else if (m.kind === "busy") {
       existing.localSeek = undefined;
       this.lost(existing, "Contact is busy.");
@@ -699,10 +838,24 @@ export class DaakEngine {
     });
     raw.on("data", (d) => this.queue(s, link, d));
     raw.on("close", () => {
-      if (s.link === link) this.lost(s, "Connection closed.");
+      if (s.link === link)
+        this.lost(
+          s,
+          link.open
+            ? "Connection closed."
+            : "Could not open a secure data channel. Check both networks and try again.",
+        );
     });
     raw.on("error", () => {
       if (s.link === link) this.lost(s, "Network connection failed.");
+    });
+    raw.on("iceStateChanged", (state) => {
+      if (s.link === link && state === "failed") {
+        this.lost(
+          s,
+          "No direct or relay network route. Check both networks and try again.",
+        );
+      }
     });
     if (raw.open) this.opened(s, link);
   }
@@ -750,13 +903,25 @@ export class DaakEngine {
       this.emit();
       return;
     }
-    this.afterAuth(s, l);
+    if (s.view.incoming && l.owner.local && !l.resuming) {
+      // Wait for the caller to subscribe to the pair channel before showing
+      // Accept. The fallback preserves compatibility with original clients.
+      clearTimeout(s.timer);
+      s.timer = setTimeout(() => {
+        if (s.link === l && s.view.state === "connecting") this.afterAuth(s, l);
+      }, 1000);
+    } else this.afterAuth(s, l);
   }
   private afterAuth(s: Session, l: Link) {
     if (l.resuming) {
       if (!s.view.incoming) l.owner.send({ gl: "resume-start" });
       return;
     }
+    // Give the receiver a full consent window after identity verification.
+    clearTimeout(s.timer);
+    s.timer = setTimeout(() => {
+      if (s.link === l) this.lost(s, "Connection request expired.");
+    }, 45000);
     s.view.state = s.view.incoming ? "incoming" : "pending";
     if (s.view.incoming) this.notify("Incoming connection request.");
     this.emit();
@@ -847,6 +1012,8 @@ export class DaakEngine {
       return;
     }
     if (s.view.state !== "connected") return;
+    if (packet(d) && d.gl.startsWith("daak-") && this.extension(s, l, d))
+      return;
     if (s.files.message(l.owner, d)) return;
     if (packet(d) && d.gl === "ping" && Number.isSafeInteger(d.id)) {
       l.owner.send({ gl: "pong", id: d.id });
@@ -863,6 +1030,7 @@ export class DaakEngine {
       return;
     }
     if (typeof d === "string") {
+      s.view.typing = false;
       s.view.messages = [
         ...s.view.messages,
         {
@@ -872,6 +1040,7 @@ export class DaakEngine {
           text: d.slice(0, 2000),
         },
       ].slice(-400);
+      this.persistHistory();
       this.notify("New message.");
       this.emit();
     }
@@ -889,6 +1058,21 @@ export class DaakEngine {
     try {
       l.owner.send({ gl: "accept" });
       this.ready(s, l);
+      if (l.owner.local)
+        setTimeout(() => {
+          if (
+            s.link === l &&
+            s.view.state === "connected" &&
+            !s.view.historySupported
+          ) {
+            try {
+              l.owner.send({ gl: "accept" });
+              this.sendProfile(s);
+            } catch {
+              /* connection closed */
+            }
+          }
+        }, 500);
     } catch {
       this.lost(s, "Unable to accept.");
     }
@@ -908,6 +1092,11 @@ export class DaakEngine {
     clearTimeout(s.timer);
     clearTimeout(s.retry);
     s.view.state = "connected";
+    s.view.typing = false;
+    s.view.historyRequest = undefined;
+    s.view.historyStatus = undefined;
+    s.historyOutgoing = undefined;
+    s.view.historySupported = false;
     s.view.verified = l.verified;
     s.view.error = undefined;
     s.view.route = l.owner.local ? "local" : "unknown";
@@ -924,6 +1113,8 @@ export class DaakEngine {
         /* recovery unavailable */
       }
     }
+    this.sendProfile(s);
+    this.persistHistory();
     this.refreshRoute(s, l);
     this.emit();
   }
@@ -1015,6 +1206,12 @@ export class DaakEngine {
     clearTimeout(s.timer);
     clearTimeout(s.retry);
     s.localSeek = undefined;
+    clearTimeout(s.typingTimer);
+    s.view.typing = false;
+    s.view.historyRequest = undefined;
+    s.view.historySupported = false;
+    s.view.historyStatus = undefined;
+    s.historyOutgoing = undefined;
     const l = s.link;
     s.link = undefined;
     s.files.disconnect();
@@ -1084,11 +1281,18 @@ export class DaakEngine {
       ...s.view,
       state,
       error: why,
-      messages: [],
+      verified: false,
+      typing: false,
+      historyRequest: undefined,
+      historyStatus: undefined,
+      historySupported: false,
       files: undefined,
       route: "unknown",
       rtt: undefined,
     };
+    clearTimeout(s.typingTimer);
+    s.historyOutgoing = undefined;
+    this.persistHistory();
     this.emit();
   }
   disconnect(id: string) {
@@ -1099,12 +1303,21 @@ export class DaakEngine {
     } catch {
       /* closed */
     }
-    this.finish(s, "Session ended. Messages cleared.", "closed", 200);
+    this.finish(
+      s,
+      "Session ended. History stays on this device.",
+      "closed",
+      200,
+    );
   }
   dismiss(id: string) {
     const s = this.sessions.get(id);
-    if (s && !LIVE.has(s.view.state)) {
+    if (s) {
+      if (LIVE.has(s.view.state)) this.disconnect(id);
+      clearTimeout(s.typingTimer);
       this.sessions.delete(id);
+      this.deletedRows.add(id);
+      this.persistHistory();
       this.emit();
     }
   }
@@ -1120,22 +1333,245 @@ export class DaakEngine {
     )
       return false;
     try {
-      s.link.owner.send(value);
-      s.view.messages = [
-        ...s.view.messages,
-        {
-          id: randomHex(),
-          direction: "out" as const,
-          text: value,
-          at: Date.now(),
-        },
-      ].slice(-400);
+      const m: Message = {
+        id: randomHex(),
+        direction: "out",
+        text: value,
+        at: Date.now(),
+      };
+      s.link.owner.send(
+        s.view.historySupported ? { gl: "daak-message-v1", message: m } : value,
+      );
+      this.typing(id, false);
+      s.view.messages = [...s.view.messages, m].slice(-400);
+      this.persistHistory();
       this.emit();
       return true;
     } catch {
       this.lost(s, "Message not sent.");
       return false;
     }
+  }
+  private historyRow(s: Session): History {
+    const { id, remoteId, name, pub, avatar, profileName, messages } = s.view;
+    return {
+      id,
+      remoteId,
+      name,
+      pub,
+      avatar,
+      profileName,
+      messages,
+      owner: s.owner,
+    };
+  }
+  private persistHistory() {
+    try {
+      const rows = new Map(readHistory().map((row) => [row.id, row]));
+      const changed = new Map<string, string>();
+      for (const s of this.sessions.values()) {
+        if (
+          !s.view.messages.length &&
+          !s.view.avatar &&
+          !s.view.pub &&
+          !s.view.profileName
+        )
+          continue;
+        const row = this.historyRow(s),
+          raw = JSON.stringify(row);
+        if (this.savedRows.get(row.id) !== raw) {
+          rows.set(row.id, row);
+          changed.set(row.id, raw);
+        }
+      }
+      for (const id of this.deletedRows) rows.delete(id);
+      writeHistory([...rows.values()]);
+      for (const [id, raw] of changed) this.savedRows.set(id, raw);
+      for (const id of this.deletedRows) this.savedRows.delete(id);
+      this.deletedRows.clear();
+      this.storageError = undefined;
+    } catch {
+      this.storageError =
+        "Local storage is full or unavailable. Recent changes may not survive reload.";
+    }
+  }
+  setProfile(name: string, avatar?: string) {
+    const n = cleanName(name);
+    if (!n) throw Error("Enter a username.");
+    if (avatar && !validAvatar(avatar))
+      throw Error("Choose a smaller profile image.");
+    const p = { name: n, avatar };
+    writeProfile(p);
+    this.profile = p;
+    for (const s of this.live())
+      if (s.view.state === "connected") this.sendProfile(s);
+    this.emit();
+  }
+  private sendExtension(s: Session, d: object) {
+    if (s.view.state !== "connected" || !s.link?.open) return false;
+    try {
+      s.link.owner.send(d);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  private sendProfile(s: Session) {
+    if (this.profile.name)
+      this.sendExtension(s, { gl: "daak-profile-v1", ...this.profile });
+  }
+  typing(id: string, active: boolean) {
+    const s = this.sessions.get(id);
+    if (!s || !s.view.historySupported) return;
+    const now = Date.now();
+    if (active && now - (s.typingAt ?? 0) < 1200) return;
+    s.typingAt = active ? now : 0;
+    this.sendExtension(s, { gl: "daak-typing-v1", active });
+  }
+  requestHistory(id: string) {
+    const s = this.sessions.get(id);
+    if (!s || !s.view.historySupported || s.historyOutgoing) return;
+    const request = randomHex();
+    if (this.sendExtension(s, { gl: "daak-history-request-v1", request })) {
+      s.historyOutgoing = request;
+      s.view.historyStatus = "Waiting for permission…";
+      this.emit();
+      setTimeout(() => {
+        if (s.historyOutgoing === request) {
+          s.historyOutgoing = undefined;
+          s.view.historyStatus = "History request expired.";
+          this.emit();
+        }
+      }, 60000);
+    }
+  }
+  respondHistory(id: string, allow: boolean) {
+    const s = this.sessions.get(id);
+    if (!s || !s.view.historyRequest || s.view.state !== "connected") return;
+    const request = s.view.historyRequest;
+    // Chunk the approved history to avoid large WebRTC data-channel packets.
+    const messages = allow ? s.view.messages.slice(-400) : [];
+    let complete = true;
+    if (allow)
+      for (let i = 0; i < messages.length; i += 8) {
+        if (
+          !this.sendExtension(s, {
+            gl: "daak-history-part-v1",
+            request,
+            messages: messages.slice(i, i + 8),
+          })
+        ) {
+          complete = false;
+          break;
+        }
+      }
+    this.sendExtension(s, {
+      gl: "daak-history-end-v1",
+      request,
+      allow,
+      complete,
+    });
+    s.view.historyRequest = undefined;
+    this.emit();
+  }
+  private extension(
+    s: Session,
+    l: Link,
+    d: { gl: string; [key: string]: unknown },
+  ) {
+    if (s.link !== l) return true;
+    if (d.gl === "daak-profile-v1") {
+      const name = cleanName(d.name);
+      if (!name) return true;
+      const avatar = validAvatar(d.avatar) ? d.avatar : undefined;
+      s.view.profileName = name;
+      s.view.avatar = avatar;
+      s.view.historySupported = true;
+      const c = this.contacts.find((c) => c.id === s.view.remoteId);
+      s.view.name = c?.name ?? name;
+      if (c && s.view.verified) {
+        this.contacts = this.contacts.map((x) =>
+          x.id === c.id ? { ...x, avatar, profileName: name } : x,
+        );
+        try {
+          localStorage.setItem(CONTACTS, JSON.stringify(this.contacts));
+        } catch {
+          this.storageError = "Could not save contact profile.";
+        }
+      }
+      this.persistHistory();
+      this.emit();
+      return true;
+    }
+    if (!s.view.historySupported) return true;
+    if (d.gl === "daak-typing-v1") {
+      clearTimeout(s.typingTimer);
+      s.view.typing = d.active === true;
+      if (s.view.typing)
+        s.typingTimer = setTimeout(() => {
+          s.view.typing = false;
+          this.emit();
+        }, 3500);
+    } else if (d.gl === "daak-message-v1") {
+      const m = cleanMessage(d.message);
+      if (m && !s.view.messages.some((x) => x.id === m.id)) {
+        s.view.messages = [
+          ...s.view.messages,
+          { ...m, direction: "in" as const },
+        ].slice(-400);
+        s.view.typing = false;
+        this.persistHistory();
+        this.notify("New message.");
+      }
+    } else if (d.gl === "daak-history-request-v1") {
+      if (
+        typeof d.request === "string" &&
+        /^[a-f0-9]{16,128}$/.test(d.request) &&
+        !s.view.historyRequest
+      ) {
+        const request = d.request;
+        s.view.historyRequest = request;
+        setTimeout(() => {
+          if (s.view.historyRequest === request) {
+            s.view.historyRequest = undefined;
+            this.emit();
+          }
+        }, 60000);
+      }
+    } else if (
+      d.gl === "daak-history-part-v1" &&
+      s.historyOutgoing &&
+      d.request === s.historyOutgoing &&
+      Array.isArray(d.messages)
+    ) {
+      const existing = new Map(s.view.messages.map((m) => [m.id, m]));
+      for (const raw of d.messages.slice(0, 8)) {
+        const m = cleanMessage(raw);
+        if (m && !existing.has(m.id))
+          existing.set(m.id, {
+            ...m,
+            direction: m.direction === "in" ? "out" : "in",
+          });
+      }
+      s.view.messages = [...existing.values()]
+        .sort((a, b) => a.at - b.at)
+        .slice(-400);
+      this.persistHistory();
+    } else if (
+      d.gl === "daak-history-end-v1" &&
+      s.historyOutgoing &&
+      d.request === s.historyOutgoing
+    ) {
+      s.historyOutgoing = undefined;
+      s.view.historyStatus =
+        d.allow === true
+          ? d.complete === false
+            ? "History transfer interrupted."
+            : "History received."
+          : "History request declined.";
+    }
+    this.emit();
+    return true;
   }
   private async refreshRoute(s: Session, l: Link) {
     let route: Route = l.owner.local ? "local" : "unknown";

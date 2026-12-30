@@ -34,7 +34,7 @@ The owner provided a dark green/charcoal messaging concept showing a detached na
 
 1. **Visual style:** selective gradients and glass, with flat, high-contrast surfaces wherever visibility is prioritized. Desktop should feel like a polished native-style messenger, using the submitted frosted desktop reference as visual inspiration rather than reproducing its layout or assets.
 2. **Default home:** Chats first, with an accessible Connect action. Contacts, pairing and settings remain independently accessible.
-3. **Message history:** ephemeral by default. Keep messages in memory for the active session and supported reconnect period; do not persist chat transcripts by default. Optional local history may be designed later. Contacts and permanent identity remain persistent independently of chat content.
+3. **Message history:** superseded 30 December 2026 by user decision: persist recent text history locally by default; sharing requires explicit consent. Contacts and permanent identity stay local.
 4. **Primary colors:** use image 2 (the blue palette), not image 1 (violet/lime). This supersedes earlier blue-green brand suggestions.
 5. **Selected desktop chat:** follow the owner's hand-drawn active-chat layout. The selected conversation row and the main chat surface join into one continuous shape; surrounding unselected contact rows remain in the separate sidebar surface.
 
@@ -118,3 +118,7 @@ The send button must use the reference's luminous cyan-to-sky-blue gradient and 
 The core visual style, primary colors, home view, history policy and active desktop chat silhouette are approved. Refine the layouts for onboarding, conversation list, chat, connect, contact profile and settings; confirm the remaining brand/session/compatibility decisions. Approve a screen-level concept before writing frontend or extracting engine code.
 
 This document records approved decisions and remaining proposals. It is not a final visual system, complete feature commitment, or implementation authorization.
+
+
+## December 30 refinement
+Keep the edge-to-edge chats-first layout and fused selection. Matte charcoal surfaces improve dark-mode reading; glass is reserved for navigation, contact cards and selected overlays. Primary actions share a luminous blue gradient, with animated gradient on onboarding only. Use an original soft blue ghost mark as the app and PWA icon. First-run username is mandatory without account registration; editable profile includes an optional photo and glass QR share card. Add a send-to-bubble transition, reduced-motion support, and peer typing feedback. The information dialog exposes local session deletion and permission-based history requests.
