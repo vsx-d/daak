@@ -17,6 +17,11 @@ with sync_playwright() as p:
     page.get_by_role("button",name="My identity").click()
     expect(page.locator("dialog.identity-float.floating-glass")).to_be_visible()
     expect(page.get_by_role("button",name="Save profile")).to_have_count(0)
+    expect(page.locator(".identity-front .identity-short-id")).to_contain_text("…")
+    assert page.locator(".identity-control-strip").evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(255, 255, 255)"
+    assert page.locator(".identity-swipe").evaluate("e=>getComputedStyle(e).transitionDuration")=="0s"
+    # The front stays compact; only the QR face expands.
+    assert page.locator(".identity-swipe").bounding_box()["height"]<230
     page.get_by_role("button",name="Edit username on card").click()
     page.get_by_label("Edit username",exact=True).fill("vsx")
     page.get_by_role("button",name="Save username").click()
@@ -52,6 +57,14 @@ with sync_playwright() as p:
     expect(page.get_by_role("dialog")).to_have_count(0)
     page.get_by_role("button",name="My identity").click()
     page.get_by_role("button",name="QR code",exact=True).click()
+    expect(page.get_by_alt_text("Your permanent contact QR code")).to_be_visible()
+    src=page.get_by_alt_text("Your permanent contact QR code").get_attribute("src")
+    for _ in range(3):
+        page.get_by_role("button",name="Identity",exact=True).click()
+        expect(page.get_by_role("button",name="Identity",exact=True)).to_have_attribute("aria-pressed","true")
+        page.get_by_role("button",name="QR code",exact=True).click()
+        expect(page.get_by_role("button",name="QR code",exact=True)).to_have_attribute("aria-pressed","true")
+        assert page.get_by_alt_text("Your permanent contact QR code").get_attribute("src")==src
     page.get_by_role("button",name="Close",exact=True).click()
     expect(page.get_by_role("dialog")).to_have_count(0)
     page.get_by_role("button",name="Contacts",exact=True).click()

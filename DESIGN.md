@@ -16,3 +16,8 @@ See `docs/UI-DISCUSSION.md` for owner-approved decisions. This is a provisional 
 - The shared reverse face contains the QR code in a white, high-contrast scan zone. Horizontal swipe tracks touch movement, with snap-back, button alternatives and reduced-motion support. The share control prepares a PNG of the public QR card and its signed contact URL for the native share sheet; browsers without file sharing offer copy and download inside the card. The QR face retains a compact permanent-mode action only when needed for receiving permanent connections.
 - An incoming connection request and all consent actions sit on one glass slab; the conversation-details (i) panel uses the earlier avatar/name/status layout.
 - The add action floats above the conversation list, independent of list layout. Browser history handles mobile chat navigation, modal close and QR face changes.
+
+## Two-material card update
+
+- The identity and incoming request slabs are one floating card each: the upper profile/Daak section is glass gradient, and the attached bottom control strip is opaque. The identity footer contains Identity / QR code; the request footer contains the sender's name, Accept / Decline, and Save to contacts below. The QR face retains its high-contrast scan area.
+- Both identity faces remain mounted with a cached QR. Swipe moves only the horizontal transform once per animation frame, with no layout/blur animation per pointer movement; height adjusts once on face selection. Reduced motion remains supported.

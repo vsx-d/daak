@@ -4,7 +4,7 @@ import { joinRoom, getRelaySockets, type Room, type DataPayload, type JsonValue 
 import type { SignalConnection } from "./signaling";
 import { PRESENCE_LABEL, DEFAULT_LABEL } from "./signaling";
 
-const LABELS = new Set([DEFAULT_LABEL, PRESENCE_LABEL, "daak-auto-v1", "ghostlink-resume-v1"]);
+const LABELS = new Set([DEFAULT_LABEL, PRESENCE_LABEL, "daak-auto-v1", "daak-auto-open-v1", "ghostlink-resume-v1"]);
 const validRoute = (route: unknown): route is string =>
   typeof route === "string" && /^(?:gl2-[a-f0-9]{64}|vchat-[a-z]{3,7}\d{4})$/.test(route);
 const inboxRoute = (route: string) => route.replace(/^glp-([a-f0-9]{64})$/, "gl2-$1");

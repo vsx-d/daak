@@ -2366,3 +2366,46 @@ textarea {
 .identity-card .mini-brand {font-size:17px;flex:none;gap:4px;}
 .identity-card .mini-brand img {width:25px;height:25px;}
 .identity-card .slab-finish {min-height:0;justify-content:flex-end;padding-top:20px;}
+
+/* The sketch has two materials: a compact frosted ID and an opaque action strip. */
+.identity-float.floating-glass {
+  /* The dialog backdrop already blurs the app; a second moving blur layer
+     needlessly rasterized every frame on mid-range mobile GPUs. */
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+}
+.app-background:has(.identity-float[open]) .ambient-field::before,
+.app-background:has(.identity-float[open]) .ambient-field::after {animation-play-state:paused;}
+.identity-swipe {transition:none;contain:layout paint;}
+.identity-track {transition:transform 210ms cubic-bezier(.2,.75,.22,1);}
+.identity-track.dragging {transition:none;}
+.identity-face {padding:48px 22px 18px;gap:16px;}
+.identity-front {min-height:184px;}
+.identity-reverse {min-height:0;}
+.identity-deck-head .avatar-large {width:53px;height:53px;font-size:20px;}
+.identity-deck-name strong {font-size:19px;}
+.identity-short-id,.request-name small {display:block;color:var(--muted);font-size:12px;line-height:1.35;margin-top:3px;overflow-wrap:anywhere;}
+.identity-front-brand {flex:1;align-items:end;padding:0;}
+.identity-control-strip,.request-controls {
+  background:var(--surface);
+  border-top:1px solid var(--line);
+  color:var(--ink);
+}
+.identity-deck .card-pagination {padding:12px 18px;gap:6px;}
+.identity-deck .card-pagination button {flex:1;font-weight:600;font-size:13px;min-height:40px;}
+.identity-deck .card-pagination button[aria-pressed="true"] {background:var(--control);box-shadow:none;color:var(--ink);}
+:root[data-theme="dark"] .identity-deck .card-pagination button[aria-pressed="true"] {background:var(--control);box-shadow:none;}
+.identity-reverse .qr-wrap {width:min(100%,258px);}
+.chat-state.request-slab {width:min(360px,calc(100% - 28px));padding:0;gap:0;overflow:hidden;text-align:left;display:block;position:relative;}
+.request-glass {display:flex;flex-direction:column;gap:22px;padding:22px;min-height:152px;}
+.request-glass>.mini-brand {align-self:flex-start;}
+.request-name {flex:1;min-width:0;}
+.request-name strong {display:block;font-size:19px;line-height:1.3;overflow-wrap:anywhere;}
+.request-verified {color:var(--muted);flex:none;}
+.request-controls {padding:15px 20px 12px;display:flex;flex-direction:column;gap:11px;text-align:center;}
+.request-controls .request-prompt {color:var(--ink);font-size:14px;}
+.request-controls .button-row {margin:0;gap:8px;}
+.request-controls .button-row button {min-height:44px;}
+.request-controls .text-button {min-height:36px;align-self:center;}
+@media (prefers-reduced-motion:reduce){.identity-track{transition:none;}}
+@media (prefers-reduced-transparency:reduce){.floating-glass{background:var(--control);backdrop-filter:none;-webkit-backdrop-filter:none;}}

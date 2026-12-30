@@ -94,10 +94,12 @@ type Session = {
   typingTimer?: ReturnType<typeof setTimeout>;
   historyOutgoing?: string;
   automatic?: boolean;
+  autoOpen?: boolean;
   alternativeTried?: boolean;
   alternatePending?: boolean;
 };
 const AUTO_LABEL = "daak-auto-v1";
+const AUTO_OPEN_LABEL = "daak-auto-open-v1";
 const CONTACTS = "daak.contacts.v1";
 const codeRoute = (code: string) => "vchat-" + code;
 const routeName = (route: string) =>
@@ -168,6 +170,8 @@ export class DaakEngine {
   private probes = new Map<string, (state?: Presence) => void>();
   private autoPaused = new Set<string>();
   private autoAttempt = new Map<string, number>();
+  private openingTrusted = new Set<string>();
+  private presenceRefreshPending = false;
   private responders = new Set<() => void>();
   private presenceGeneration = 0;
   private presenceChecking = false;
@@ -285,7 +289,8 @@ export class DaakEngine {
       /* unavailable */
     }
     try {
-      if (localStorage.getItem("daak.mode") === "permanent") {
+      if (localStorage.getItem("daak.mode") === "permanent" ||
+          (localStorage.getItem("daak.temporaryExplicit") !== "true" && this.contacts.some(c=>c.autoConnect!==false))) {
         this.privateIdentity = await identityProtocol.identity();
         this.identity = {
           ...this.identity,
@@ -293,6 +298,7 @@ export class DaakEngine {
           pub: this.privateIdentity.pub,
           id: this.privateIdentity.id,
         };
+        localStorage.setItem("daak.mode", "permanent");
       }
     } catch {
       /* temporary mode remains available */
@@ -374,12 +380,15 @@ export class DaakEngine {
     );
   }
   async setMode(mode: Mode) {
-    if (mode === this.identity.mode) return;
+    if (mode === this.identity.mode) {
+      if(mode === "temporary") try { localStorage.setItem("daak.temporaryExplicit", "true"); } catch { /* unavailable */ }
+      return;
+    }
     if (this.live().length)
       throw Error("End active sessions before changing your identity mode.");
     if (mode === "permanent") {
       this.privateIdentity = await identityProtocol.identity();
-      if (this.disposed) return;
+      if (this.disposed || this.identity.mode === mode) return;
       if (this.live().length)
         throw Error("End active sessions before changing your identity mode.");
     } else this.identity.code = newCode();
@@ -393,6 +402,8 @@ export class DaakEngine {
     };
     try {
       localStorage.setItem("daak.mode", mode);
+      if(mode === "temporary") localStorage.setItem("daak.temporaryExplicit", "true");
+      else localStorage.removeItem("daak.temporaryExplicit");
     } catch {
       /* unavailable */
     }
@@ -613,6 +624,9 @@ export class DaakEngine {
       autoConnect: prior?.autoConnect !== false,
     };
     this.persistContacts([...this.contacts.filter((c) => c.id !== id), item]);
+    if (item.autoConnect && this.identity.mode === "temporary" && !this.live().length) {
+      try { await this.setMode("permanent"); } catch { /* contact remains saved */ }
+    }
     for (const s of this.sessions.values())
       if (s.view.remoteId === id) s.view.name = item.name;
     this.persistHistory();
@@ -644,6 +658,26 @@ export class DaakEngine {
     s.view.state = "incoming";
     this.accept(s.view.id);
     return true;
+  }
+  private permitsAutomatic(s: Session) {
+    return s.autoOpen ? this.canTrust(s.view.remoteId,s.expectedPub) : this.canAuto(s.view.remoteId);
+  }
+  async openTrustedContact(id: string) {
+    const c=this.contacts.find(c=>c.id===id&&c.autoConnect!==false);
+    if(!c||this.find(id)||this.openingTrusted.has(id)||!this.profile.name)return;
+    this.openingTrusted.add(id);
+    try {
+      if(this.identity.mode!=="permanent"){
+        if(this.live().length)return;
+        await this.setMode("permanent");
+      }
+      if(this.disposed||this.find(id)||!this.canTrust(id,c.pub)||this.live().length>=MAX_SESSIONS)return;
+      this.autoPaused.delete(id);
+      this.autoAttempt.set(id,Date.now());
+      const s=this.make(id,false,c.pub);
+      s.automatic=true;s.autoOpen=true;
+      this.dial(s,false);
+    } finally {this.openingTrusted.delete(id);}
   }
   private maybeAuto(id: string) {
     const own = this.privateIdentity?.id;
@@ -693,6 +727,7 @@ export class DaakEngine {
     if (previous) {
       previous.expectedPub = expectedPub ?? saved?.pub ?? previous.expectedPub;
       previous.automatic = false;
+      previous.autoOpen = false;
       previous.view = {
         id: previous.view.id,
         remoteId: route,
@@ -848,7 +883,7 @@ export class DaakEngine {
         s,
         this.peer.connect(s.view.remoteId, {
           reliable: true,
-          ...(resuming ? { label: RESUME_LABEL } : s.automatic ? { label: AUTO_LABEL } : {}),
+          ...(resuming ? { label: RESUME_LABEL } : s.automatic ? { label: s.autoOpen ? AUTO_OPEN_LABEL : AUTO_LABEL } : {}),
         }),
         resuming,
       );
@@ -875,7 +910,7 @@ export class DaakEngine {
     const generation = ++s.generation;
     s.view.error = "Trying alternative signaling…";
     this.emit();
-    const label = resuming ? RESUME_LABEL : s.automatic ? AUTO_LABEL : undefined;
+    const label = resuming ? RESUME_LABEL : s.automatic ? (s.autoOpen ? AUTO_OPEN_LABEL : AUTO_LABEL) : undefined;
     void this.signal.dial(s.view.remoteId, label).then(raw => {
       if (s.generation !== generation || !s.alternatePending || !LIVE.has(s.view.state) || !this.sessions.has(s.view.id)) {
         raw.close(); return;
@@ -895,10 +930,11 @@ export class DaakEngine {
         ? isPermanent(route)
         : route.startsWith("vchat-") && validCode(routeName(route));
     const retry = raw.label === RESUME_LABEL;
-    const automatic = raw.label === AUTO_LABEL;
+    const autoOpen = raw.label === AUTO_OPEN_LABEL;
+    const automatic = raw.label === AUTO_LABEL || autoOpen;
     let existing = this.find(route);
-    const autoAllowed = automatic && this.canAuto(route) &&
-      !!this.privateIdentity && route < this.privateIdentity.id;
+    const autoAllowed = automatic && !!this.privateIdentity &&
+      (autoOpen ? this.canTrust(route) : this.canAuto(route) && route < this.privateIdentity.id);
     if (autoAllowed && existing?.view.state === "reconnecting" && !existing.link) {
       this.finish(existing, "Reconnecting trusted contact.", "closed");
       existing = undefined;
@@ -924,17 +960,14 @@ export class DaakEngine {
       (!retry && existing) ||
       (!retry && this.live().length >= MAX_SESSIONS)
     ) {
-      raw.on("open", () => {
-        try {
-          raw.send({ gl: "decline" });
-        } finally {
-          raw.close();
-        }
-      });
+      const reject = () => {
+        try { raw.send({ gl: "decline" }); } finally { raw.close(); }
+      };
+      if (raw.open) reject(); else raw.on("open", reject);
       return;
     }
     const s = retry ? existing! : this.make(route, true);
-    if (!retry) s.automatic = automatic;
+    if (!retry) { s.automatic = automatic; s.autoOpen = autoOpen; }
     this.attachRemote(s, raw, retry);
   }
   private canResume(s: Session, local: boolean) {
@@ -1169,7 +1202,7 @@ export class DaakEngine {
       if (s.link === l) this.lost(s, "Connection request expired.");
     }, 45000);
     if (s.automatic) {
-      if (!l.verified || !this.canAuto(s.view.remoteId)) {
+      if (!l.verified || !l.remoteAutoEligible || !this.permitsAutomatic(s)) {
         try { l.owner.send({ gl: "decline" }); } catch { /* closed */ }
         this.finish(s, "Automatic connection not permitted.", "closed", 200);
         return;
@@ -1231,7 +1264,7 @@ export class DaakEngine {
           this.autoPaused.add(s.view.remoteId);
         this.finish(
           s,
-          d.gl === "decline" ? "Connection declined." : "Peer disconnected.",
+          d.gl === "decline" ? (s.automatic ? "Automatic connection unavailable. Both people must save each other and enable automatic connections." : "Connection declined.") : "Peer disconnected.",
           "closed",
         );
       }
@@ -1310,7 +1343,7 @@ export class DaakEngine {
       !l.resuming &&
       s.view.state === "pending"
     ) {
-      if (s.automatic && !this.canAuto(s.view.remoteId)) {
+      if (s.automatic && (!l.remoteAutoEligible || !this.permitsAutomatic(s))) {
         try { l.owner.send({ gl: "bye" }); } catch { /* closed */ }
         this.finish(s, "Automatic connection disabled.", "closed", 200);
       } else this.ready(s, l);
@@ -1371,7 +1404,7 @@ export class DaakEngine {
     )
       return;
     try {
-      if (!s.automatic) this.autoPaused.delete(s.view.remoteId);
+      if (!s.automatic || s.autoOpen) this.autoPaused.delete(s.view.remoteId);
       l.owner.send({ gl: "accept" });
       this.ready(s, l);
       if (l.owner.local)
@@ -2146,6 +2179,7 @@ export class DaakEngine {
   }
   private closePresence() {
     this.presenceGeneration++;
+    this.presenceRefreshPending=false;
     clearInterval(this.presenceTimer);
     this.presenceTimer = undefined;
     for (const close of this.probes.values()) close();
@@ -2231,7 +2265,9 @@ export class DaakEngine {
   }
   private startPresence() {
     if (this.disposed) return;
-    if (!this.presenceTimer) this.presenceTimer = setInterval(() => this.refreshPresence(), 15000);
+    if (!this.presenceTimer) this.presenceTimer = setInterval(() => this.startPresence(), 8000);
+    if(this.presencePeer?.destroyed)this.presencePeer=undefined;
+    if(this.presencePeer?.disconnected&&!this.presencePeer.destroyed)try{this.presencePeer.reconnect();}catch{/* Nostr fallback remains available */}
     if (this.presencePeer || !this.peer?.open || this.signal.alternateOnly) {
       this.refreshPresence();
       return;
@@ -2246,6 +2282,11 @@ export class DaakEngine {
         if (this.presencePeer === p) this.refreshPresence();
       });
       p.on("connection", raw => this.respondPresence(raw, own));
+      p.on("disconnected", () => {
+        if(this.presencePeer!==p||this.disposed)return;
+        try{p.reconnect();}catch{/* Retry on next tick. */}
+      });
+      p.on("close",()=>{if(this.presencePeer===p){this.presencePeer=undefined;this.startPresence();}});
       p.on("error", (e) => {
         const error = e as { type?: string; message: string; peer?: string };
         if (error.type === "peer-unavailable") {
@@ -2269,7 +2310,9 @@ export class DaakEngine {
   }
   refreshPresence() {
     const p = this.presencePeer;
-    if ((!p?.open && !this.signal.ready) || !this.presenceChecking || this.probes.size) return;
+    if ((!p?.open && !this.signal.ready) || !this.presenceChecking) return;
+    if(this.probes.size){this.presenceRefreshPending=true;return;}
+    this.presenceRefreshPending=false;
     if(document.hidden && Date.now()-this.lastPresenceAt<45000)return;
     this.lastPresenceAt=Date.now();
     const gen = ++this.presenceGeneration;
@@ -2308,7 +2351,10 @@ export class DaakEngine {
         const bind = (connection: SignalConnection, token: number) => {
           if (done || token !== attempt || gen !== this.presenceGeneration) { connection.close(); return; }
           raw = connection;
+          let openedOnce=false;
           const opened = async () => {
+            if(openedOnce||done||token!==attempt)return;
+            openedOnce=true;
             try {
               const own = this.privateIdentity;
               const auto = !!own && this.canAuto(c.id);
@@ -2335,7 +2381,7 @@ export class DaakEngine {
           if (done) return;
           // Unknown is honest when only DHT/relay discovery timed out.
           if (alternate || !this.signal.enabled || !this.signal.ready ||
-              Date.now() - (this.alternateProbeAt.get(c.id) ?? 0) < 60000) {
+              Date.now() - (this.alternateProbeAt.get(c.id) ?? 0) < (document.hidden ? 45000 : 12000)) {
             finish(alternate || this.signal.enabled ? "unknown" : state);
             return;
           }
@@ -2356,6 +2402,10 @@ export class DaakEngine {
         } catch { failed("unknown"); }
       }
       this.emit();
+      if(!queue.length&&!this.probes.size&&this.presenceRefreshPending){
+        this.presenceRefreshPending=false;
+        setTimeout(()=>this.refreshPresence(),150);
+      }
     };
     pump();
   }

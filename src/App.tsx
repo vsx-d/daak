@@ -596,36 +596,27 @@ function Chat({
       >
         {session?.state === "incoming" ? (
           <div className="chat-state request-slab floating-glass">
-            <div className="request-profile"><Avatar name={session.profileName||session.name} image={session.avatar} large/><strong>{session.profileName||session.name}</strong><MiniBrand/></div>
-            <h2>Connection request</h2>
-            <p><strong>{session.profileName || session.name}</strong> wants to connect.</p>
-            <p>
-              {session.verified
-                ? "This contact proved their permanent identity."
-                : "This temporary code does not verify a person’s identity."}
-            </p>
-            <div className="button-row">
-              <button
-                className="primary"
-                onClick={() => engine.accept(session.id)}
-              >
-                Accept
-              </button>
-              <button
-                className="secondary"
-                onClick={() => engine.decline(session.id)}
-              >
-                Decline
-              </button>
+            <div className="request-glass">
+              <div className="request-profile">
+                <Avatar name={session.profileName||session.name} image={session.avatar} large/>
+                <div className="request-name"><strong>{session.profileName||session.name}</strong>
+                  <small>{session.verified?shortId(session.remoteId):session.remoteId.replace(/^vchat-/,"")}</small>
+                </div>
+                {session.verified&&<ShieldCheck size={18} aria-label="Verified permanent identity" className="request-verified"/>}
+              </div>
+              <MiniBrand/>
             </div>
-            {session.pub && (
-              <button
-                className="text-button"
-                onClick={() => onAdd(session.pub!)}
-              >
-                Save to contacts
-              </button>
-            )}
+            <div className="request-controls">
+              <h2 className="slab-screenreader">Connection request</h2>
+              <p className="request-prompt"><strong>{session.profileName || session.name}</strong> wants to connect.</p>
+              <div className="button-row">
+                <button className="primary" onClick={()=>engine.accept(session.id)}>Accept</button>
+                <button className="secondary" onClick={()=>engine.decline(session.id)}>Decline</button>
+              </div>
+              {session.pub&&<button className="text-button" disabled={!!contact} onClick={()=>onAdd(session.pub!)}>
+                {contact?"Saved to contacts":"Save to contacts"}
+              </button>}
+            </div>
           </div>
         ) : !session ||
           session.state === "closed" ||
@@ -1358,22 +1349,27 @@ function MiniBrand() {
 }
 
 function ProfileDialog({onClose,qrSide,onFaceChange}:{onClose:()=>void;qrSide:boolean;onFaceChange:(qr:boolean)=>void}){
-  const {profile, identity, sessions}=useApp(s=>s.snapshot);
+  const profileName=useApp(s=>s.snapshot.profile.name);
+  const avatar=useApp(s=>s.snapshot.profile.avatar);
+  const profile={name:profileName,avatar};
+  const permanent=useApp(s=>s.snapshot.identity.mode==="permanent");
+  const active=useApp(s=>s.snapshot.sessions.some(s=>!["closed","failed"].includes(s.state)));
+  const [publicId,setPublicId]=useState("");
   const [name,setName]=useState(profile.name),[editing,setEditing]=useState(false),[error,setError]=useState(""),[file,setFile]=useState<File>();
   const [qr,setQr]=useState(""),[link,setLink]=useState(""),[shareFile,setShareFile]=useState<File>(),[shareMenu,setShareMenu]=useState(false),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
-  const [offset,setOffset]=useState(0),[dragging,setDragging]=useState(false);
-  const [heights,setHeights]=useState({front:245,back:415,width:340});
-  const swipeRef=useRef<HTMLDivElement>(null);
+  const [heights,setHeights]=useState({front:186,back:392});
+  const swipeRef=useRef<HTMLDivElement>(null),trackRef=useRef<HTMLDivElement>(null);
+  const dragFrame=useRef(0),dragOffset=useRef(0);
   const drag=useRef<{x:number;y:number;at:number;active:boolean}|null>(null);
   const photoInput=useRef<HTMLInputElement>(null),nameInput=useRef<HTMLInputElement>(null);
-  const active=sessions.some(s=>!["closed","failed"].includes(s.state));
-  const permanent=identity.mode==="permanent";
   useEffect(()=>{
     let cancelled=false;
     setLink("");setQr("");setShareFile(undefined);
     void (async()=>{
       try{
         const url=await engine.shareContactLink();
+        const pub=new URLSearchParams(new URL(url).hash.slice(1)).get("contact");
+        if(pub&&!cancelled)setPublicId(await identityProtocol.idFor(pub));
         const image=await makeQr(url);
         if(cancelled)return;
         setLink(url);setQr(image);
@@ -1387,36 +1383,51 @@ function ProfileDialog({onClose,qrSide,onFaceChange}:{onClose:()=>void;qrSide:bo
     const el=swipeRef.current;if(!el)return;
     const front=el.querySelector<HTMLElement>(".identity-front"),back=el.querySelector<HTMLElement>(".identity-reverse");
     if(!front||!back)return;
-    const measure=()=>setHeights({front:front.offsetHeight,back:back.offsetHeight,width:el.clientWidth});
+    const measure=()=>{
+      const frontHeight=front.offsetHeight,backHeight=back.offsetHeight;
+      setHeights(old=>old.front===frontHeight&&old.back===backHeight?old:{front:frontHeight,back:backHeight});
+    };
     const observer=new ResizeObserver(measure);observer.observe(front);observer.observe(back);measure();
-    return()=>observer.disconnect();
+    return()=>{observer.disconnect();cancelAnimationFrame(dragFrame.current);};
   },[]);
   useEffect(()=>{if(editing){nameInput.current?.focus();nameInput.current?.select();}},[editing]);
   useEffect(()=>{setShareMenu(false);setError("");},[qrSide]);
   function saveName(){
     try{engine.setProfile(name,profile.avatar);setEditing(false);setError("");}catch(e){setError((e as Error).message);}
   }
+  function resetDrag(value:boolean){
+    cancelAnimationFrame(dragFrame.current);dragFrame.current=0;dragOffset.current=0;
+    const el=trackRef.current;
+    if(el){el.classList.remove("dragging");el.style.transform=value?"translateX(-50%)":"translateX(0%)";}
+  }
   function face(value:boolean){
     if(editing||file)return;
-    setOffset(0);setDragging(false);onFaceChange(value);
+    resetDrag(value);
+    if(value!==qrSide)onFaceChange(value);
   }
   function move(e:ReactPointerEvent<HTMLDivElement>){
     const d=drag.current;if(!d)return;
     const dx=e.clientX-d.x,dy=e.clientY-d.y;
     if(!d.active){
       if(Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){drag.current=null;return;}
-      if(Math.abs(dx)<8||Math.abs(dx)<Math.abs(dy))return;
-      d.active=true;e.currentTarget.setPointerCapture(e.pointerId);setDragging(true);
+      if(Math.abs(dx)<10||Math.abs(dx)<Math.abs(dy))return;
+      d.active=true;e.currentTarget.setPointerCapture(e.pointerId);
+      trackRef.current?.classList.add("dragging");
     }
-    setOffset(qrSide?Math.max(0,Math.min(e.currentTarget.clientWidth,dx)):Math.min(0,Math.max(-e.currentTarget.clientWidth,dx)));
+    const width=e.currentTarget.clientWidth;
+    dragOffset.current=qrSide?Math.max(0,Math.min(width,dx)):Math.min(0,Math.max(-width,dx));
+    if(!dragFrame.current)dragFrame.current=requestAnimationFrame(()=>{
+      dragFrame.current=0;
+      if(trackRef.current)trackRef.current.style.transform=`translateX(calc(${qrSide?"-50%":"0%"} + ${dragOffset.current}px))`;
+    });
   }
   function end(e:ReactPointerEvent<HTMLDivElement>,cancel=false){
     const d=drag.current;drag.current=null;
     if(!cancel&&d?.active){
       const dx=e.clientX-d.x;
-      if((Math.abs(dx)>Math.min(90,e.currentTarget.clientWidth*.23)||(Math.abs(dx)>25&&Math.abs(dx)/(performance.now()-d.at)>.45))&& (qrSide?dx>0:dx<0))face(!qrSide);
+      if((Math.abs(dx)>Math.min(90,e.currentTarget.clientWidth*.23)||(Math.abs(dx)>25&&Math.abs(dx)/(performance.now()-d.at)>.45))&&(qrSide?dx>0:dx<0)){face(!qrSide);return;}
     }
-    setOffset(0);setDragging(false);
+    resetDrag(qrSide);
   }
   async function share(){
     if(!link||!shareFile)return;
@@ -1435,7 +1446,7 @@ function ProfileDialog({onClose,qrSide,onFaceChange}:{onClose:()=>void;qrSide:bo
   }
   const profileHeader=(editable:boolean)=><div className="identity-deck-head">
     <span className="slab-avatar"><Avatar name={profile.name} image={profile.avatar} large/>{editable&&<IconButton className="slab-pencil" label="Edit profile picture" onClick={()=>photoInput.current?.click()}><Pencil size={13}/></IconButton>}</span>
-    <div className="identity-deck-name">{editable&&editing?<form className="inline-name-form" onSubmit={e=>{e.preventDefault();saveName();}}><input ref={nameInput} aria-label="Edit username" value={name} maxLength={48} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setEditing(false);setName(profile.name);}}} required/><IconButton label="Save username" onClick={saveName}><Check size={18}/></IconButton></form>:<strong>{profile.name}{editable&&<IconButton className="name-pencil" label="Edit username on card" onClick={()=>{setName(profile.name);setEditing(true);}}><Pencil size={14}/></IconButton>}</strong>}</div>
+    <div className="identity-deck-name">{editable&&editing?<form className="inline-name-form" onSubmit={e=>{e.preventDefault();saveName();}}><input ref={nameInput} aria-label="Edit username" value={name} maxLength={48} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setEditing(false);setName(profile.name);}}} required/><IconButton label="Save username" onClick={saveName}><Check size={18}/></IconButton></form>:<strong>{profile.name}{editable&&<IconButton className="name-pencil" label="Edit username on card" onClick={()=>{setName(profile.name);setEditing(true);}}><Pencil size={14}/></IconButton>}</strong>}{publicId&&<small className="identity-short-id">{shortId(publicId)}</small>}</div>
   </div>;
   return <Modal title="My identity" onClose={onClose} className="identity-float floating-glass" bare>
     <div className="identity-preview identity-deck">
@@ -1443,8 +1454,8 @@ function ProfileDialog({onClose,qrSide,onFaceChange}:{onClose:()=>void;qrSide:bo
         {qrSide&&<IconButton label="Back to identity" onClick={()=>face(false)}><ArrowLeft size={20}/></IconButton>}
         <IconButton label="Share contact card" disabled={!shareFile} onClick={()=>void share()}><Share size={19}/></IconButton>
       </div>
-      <div ref={swipeRef} className={`identity-swipe ${dragging?"dragging":""}`} style={{height:(qrSide?heights.back:heights.front)+(qrSide?heights.front-heights.back:heights.back-heights.front)*Math.min(1,Math.abs(offset)/Math.max(1,heights.width))}} onPointerDown={e=>{if(editing||file||e.button!==0||(e.target as HTMLElement).closest("button,input,form"))return;drag.current={x:e.clientX,y:e.clientY,at:performance.now(),active:false};}} onPointerMove={move} onPointerUp={e=>end(e)} onPointerCancel={e=>end(e,true)} onLostPointerCapture={e=>{if(e.target===e.currentTarget){drag.current=null;setOffset(0);setDragging(false);}}}>
-        <div className={`identity-track ${dragging?"dragging":""}`} style={{transform:`translateX(calc(${qrSide?"-50%":"0%"} + ${offset}px))`}}>
+      <div ref={swipeRef} className="identity-swipe" style={{height:qrSide?heights.back:heights.front}} onPointerDown={e=>{if(editing||file||e.button!==0||(e.target as HTMLElement).closest("button,input,form"))return;drag.current={x:e.clientX,y:e.clientY,at:performance.now(),active:false};}} onPointerMove={move} onPointerUp={e=>end(e)} onPointerCancel={e=>end(e,true)} onLostPointerCapture={e=>{if(e.target===e.currentTarget&&drag.current){drag.current=null;resetDrag(qrSide);}}}>
+        <div ref={trackRef} className="identity-track" style={{transform:qrSide?"translateX(-50%)":"translateX(0%)"}}>
           <div className="identity-face identity-front" inert={qrSide} aria-hidden={qrSide}>
             {profileHeader(true)}
             <div className="identity-front-brand"><MiniBrand/></div>
@@ -1459,10 +1470,11 @@ function ProfileDialog({onClose,qrSide,onFaceChange}:{onClose:()=>void;qrSide:bo
       </div>
       <input ref={photoInput} className="visually-hidden-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={e=>{setFile(e.target.files?.[0]);e.target.value="";}}/>
       {file&&<div className="slab-extra"><Suspense fallback={<p>Opening image…</p>}><ProfileCrop file={file} onCancel={()=>setFile(undefined)} onApply={image=>{try{engine.setProfile(profile.name,image);setFile(undefined);setError("");}catch(e){setError((e as Error).message);}}}/></Suspense></div>}
-      <div className="card-pagination"><button type="button" disabled={editing||!!file} aria-pressed={!qrSide} onClick={()=>face(false)}>Identity</button><button type="button" disabled={editing||!!file} aria-pressed={qrSide} onClick={()=>face(true)}>QR code</button></div>
+      <div className="identity-control-strip"><div className="card-pagination"><button type="button" disabled={editing||!!file} aria-pressed={!qrSide} onClick={()=>face(false)}>Identity</button><button type="button" disabled={editing||!!file} aria-pressed={qrSide} onClick={()=>face(true)}>QR code</button></div>
       {qrSide&&!permanent&&<button className="card-online text-button" disabled={busy||active||!link} title={active?"End temporary chats before making your permanent identity reachable.":"Go online with this permanent identity to receive connections."} onClick={async()=>{setBusy(true);try{await engine.setMode("permanent");}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{busy?"Switching…":"Use permanent identity"}</button>}
       {shareMenu&&<div className="slab-extra share-fallback"><p>Share both the link and card image using your preferred app.</p><div className="button-row"><button className="secondary" onClick={()=>void copy()}><Copy size={15}/> Copy contact link</button><button className="secondary" onClick={download}><Download size={15}/> Save card image</button></div>{navigator.share&&<button className="text-button" onClick={()=>void navigator.share({title:profile.name+" on Daak",url:link}).catch(()=>{})}>Share link only</button>}<button className="text-button" onClick={()=>setShareMenu(false)}>Done</button></div>}
       {error&&<p role="status" className="slab-status">{error}{!qr&&<button className="text-button" onClick={()=>setAttempt(i=>i+1)}>Try again</button>}</p>}
+      </div>
     </div>
   </Modal>;
 }
@@ -1497,6 +1509,9 @@ export function App() {
     const pop=(e:PopStateEvent)=>{
       const r=e.state?.daakRoute as Route|undefined;
       if(!r)return;
+      // The face selector may replace a QR entry with its front. Skip a duplicate
+      // front entry rather than making the hardware Back button do nothing.
+      if(r.dialog==="profile"&&lastRoute.current?.dialog==="profile"&&r.selected===lastRoute.current.selected){history.back();return;}
       restoring.current=true;lastRoute.current=r;
       useApp.setState({view:r.view,selected:r.selected,mobileChat:r.mobileChat});
       setDialog(r.dialog);setImportValue(r.importValue);setInitialCode(r.initialCode);setRemovePending(r.removePending);
@@ -1514,6 +1529,14 @@ export function App() {
     const backToList=!route.dialog&&!route.removePending&&!route.mobileChat;
     const matches=(r:Route)=>same(r,route)||(backToList&&!r.dialog&&!r.removePending&&!r.mobileChat&&r.view===route.view);
     lastRoute.current=route;
+    const twoFaces=(previous.dialog==="profile"||previous.dialog==="share")&&(route.dialog==="profile"||route.dialog==="share");
+    if(twoFaces){
+      const parent=trail.at(-1);
+      if(route.dialog==="share"&&previous.dialog==="profile"&&parent?.dialog!=="profile")
+        history.pushState({daakRoute:route,daakTrail:[...trail,previous]},"",location.pathname+location.search);
+      else history.replaceState({daakRoute:route,daakTrail:trail},"",location.pathname+location.search);
+      return;
+    }
     // Closing a two-sided card skips its other face; Back still traverses each face.
     const returnIndex=closes ? trail.map(matches).lastIndexOf(true) : (trail.length&&matches(trail[trail.length-1])?trail.length-1:-1);
     if(returnIndex>=0){history.go(returnIndex-trail.length);return;}
@@ -1572,7 +1595,10 @@ export function App() {
       if (location.hash.startsWith("#contact=")) {
         setImportValue(location.hash);
         setDialog("add");
-        history.replaceState(history.state, "", location.pathname + location.search);
+        // A fragment navigation may create a history entry with null state.
+        // Give that entry a valid return route before opening the import card.
+        const state=history.state;
+        history.replaceState(state?.daakRoute ? state : {daakRoute:lastRoute.current,daakTrail:[]}, "", location.pathname + location.search);
       }
     };
     read();
@@ -1616,6 +1642,11 @@ export function App() {
     setRemovePending(false);
     if (location.hash.startsWith("#contact="))
       history.replaceState(history.state, "", location.pathname + location.search);
+  };
+  const openChatRow = (selectedId:string,remoteId:string) => {
+    select(selectedId);
+    setError("");
+    void engine.openTrustedContact(remoteId).catch(e=>setError((e as Error).message));
   };
   const openSession = async () => {
     setError("");
@@ -1720,7 +1751,7 @@ export function App() {
                     key={s.id}
                     className={`chat-row ${selected === s.id ? "selected" : ""}`}
                     aria-pressed={selected === s.id}
-                    onClick={() => select(s.id)}
+                    onClick={() => openChatRow(s.id,s.remoteId)}
                   >
                     <Avatar
                       name={s.name}
@@ -1768,7 +1799,7 @@ export function App() {
                   <button
                     key={c.id}
                     className={`chat-row ${selected === c.id || selected === existing?.id ? "selected" : ""}`}
-                    onClick={() => select(existing?.id ?? c.id)}
+                    onClick={() => openChatRow(existing?.id ?? c.id,c.id)}
                     aria-pressed={
                       selected === c.id || selected === existing?.id
                     }

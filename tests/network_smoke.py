@@ -68,11 +68,18 @@ with sync_playwright() as p:
     bkey=permanent(b,keep_open=True)
     b.screenshot(path=str(SHOTS/'qr-glass.png'))
     save(a,bkey,'Browser B')
-    # A has not selected permanent mode; dialing must wait for registration.
+    # Saving a contact automatically activates permanent mode without a separate toggle.
     a.get_by_role('button',name='Connect',exact=True).click()
     expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=25000)
     expect(b.get_by_role('dialog')).to_have_count(0)
     expect(b.get_by_text('Alice wants to connect.',exact=True)).to_be_visible()
+    assert b.locator('.request-controls').evaluate("e=>getComputedStyle(e).backgroundColor")=='rgb(255, 255, 255)'
+    accept=b.get_by_role('button',name='Accept',exact=True).bounding_box()
+    save_contact=b.get_by_role('button',name='Save to contacts',exact=True).bounding_box()
+    assert save_contact['y']>accept['y']+accept['height']
+    b.set_viewport_size({'width':390,'height':844})
+    b.screenshot(path=str(SHOTS/'request-mobile.png'))
+    b.set_viewport_size({'width':1280,'height':800})
     expect(a.get_by_role('textbox',name='Write a message')).to_be_disabled()
     b.screenshot(path=str(SHOTS/'permanent-request.png'))
     b.get_by_role('button',name='Accept',exact=True).click()
@@ -144,7 +151,10 @@ with sync_playwright() as p:
     a.get_by_role('button',name='Contacts',exact=True).click()
     a.locator('.chat-row').filter(has_text='Browser B').click()
     expect(a.locator('.chat-header .avatar img')).to_be_visible()
-    a.get_by_role('button',name='Connect',exact=True).click()
+    # A silent auto-open attempt cannot prompt an unsaved peer. A deliberate
+    # manual reconnect still requests fresh consent.
+    expect(b.get_by_role('heading',name='Connection request')).to_have_count(0)
+    a.get_by_role('button',name='Reconnect',exact=True).click()
     expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=25000)
     b.get_by_role('button',name='Accept',exact=True).click()
     connected(a); connected(b)

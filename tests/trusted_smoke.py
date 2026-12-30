@@ -63,11 +63,23 @@ with sync_playwright() as p:
     a.get_by_role('button',name='End session').click()
     expect(b.get_by_role('heading',name='Conversation ended')).to_be_visible()
     expect(a.get_by_role('heading',name='Conversation ended')).to_be_visible()
-    a.get_by_role('button',name='Reconnect',exact=True).click()
+    # Opening a saved conversation is sufficient. No Connect or Reconnect click.
+    a.locator('.chat-row').filter(has_text='Bob').click()
     expect(a.locator('.chat-subtitle')).to_contain_text('Connected',timeout=25000)
     expect(b.locator('.chat-subtitle')).to_contain_text('Connected',timeout=25000)
     expect(b.get_by_role('heading',name='Connection request')).to_have_count(0)
     expect(b.locator('.message-bubble').filter(has_text='Trusted history')).to_be_visible()
+    # Both identity orderings must work after explicit end, without consent.
+    b.get_by_role('button',name='End session').click()
+    expect(a.get_by_role('heading',name='Conversation ended')).to_be_visible()
+    b.locator('.chat-row').filter(has_text='Alice').click()
+    expect(b.locator('.chat-subtitle')).to_contain_text('Connected',timeout=30000)
+    expect(a.locator('.chat-subtitle')).to_contain_text('Connected',timeout=30000)
+    expect(a.get_by_role('heading',name='Connection request')).to_have_count(0)
+    send=b.get_by_role('textbox',name='Write a message')
+    send.fill('Reopened without Connect')
+    b.get_by_role('button',name='Send message').click()
+    expect(a.locator('.message-bubble').filter(has_text='Reopened without Connect')).to_be_visible()
     a.get_by_role('button',name='Conversation details').click()
     a.get_by_role('button',name='Disable automatic connection').click()
     expect(a.get_by_role('button',name='Enable automatic connection')).to_be_visible()
@@ -92,4 +104,30 @@ with sync_playwright() as p:
     expect(a.get_by_role('button',name='Enable automatic connection')).to_be_visible()
     assert not errors,errors
     print('PASS: one-sided no prompt, mutual authenticated connection without consent clicks, one conversation, reload/history, persistent opt-out')
-    ca.close();cb.close();browser.close()
+    ca.close();cb.close()
+    # Fresh users share keys from their identity cards without ever toggling
+    # permanent mode. Saving starts the registered identity automatically.
+    cc,cd=[browser.new_context(viewport={'width':1280,'height':800}) for _ in range(2)]
+    if os.environ.get("DAAK_RTC_SIMULATION") == "1":
+        for ctx in (cc,cd): ctx.add_init_script(path=str(Path(__file__).with_name("rtc-simulation.js")))
+    c,d=cc.new_page(),cd.new_page()
+    def temporary_key(page,name):
+        page.goto(BASE)
+        page.get_by_label('Username',exact=True).fill(name)
+        page.get_by_role('button',name='Start chatting').click()
+        page.get_by_role('button',name='Share identity QR code').click()
+        expect(page.get_by_alt_text('Your permanent contact QR code')).to_be_visible(timeout=15000)
+        key=page.evaluate('() => window.GLIdentity.storedPublicKey()')
+        page.get_by_role('button',name='Close',exact=True).click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        return key
+    ck,dk=temporary_key(c,'Carol'),temporary_key(d,'Dave')
+    save(c,dk,'Dave');save(d,ck,'Carol')
+    assert c.evaluate("localStorage.getItem('daak.mode')")=='permanent'
+    assert d.evaluate("localStorage.getItem('daak.mode')")=='permanent'
+    c.get_by_role('button',name='Chats',exact=True).click()
+    d.get_by_role('button',name='Chats',exact=True).click()
+    expect(c.locator('.chat-row').filter(has_text='Dave')).to_contain_text('Connected',timeout=60000)
+    expect(d.locator('.chat-row').filter(has_text='Carol')).to_contain_text('Connected',timeout=60000)
+    print('PASS: saving from temporary mode activates permanent identity and creates mutual background chat without row, Connect or Accept clicks')
+    cc.close();cd.close();browser.close()
