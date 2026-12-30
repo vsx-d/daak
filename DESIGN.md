@@ -2,7 +2,8 @@
 
 See `docs/UI-DISCUSSION.md` for owner-approved decisions. This is a provisional implementation record; screenshot review remains required before release.
 
-- Materials: blue/lavender ambient backdrop, unified translucent navigation shell, substantially opaque conversation. Shared selected chat and conversation surfaces use concave 14px junctions with no gutter. Shell corner radius 15px.
+- Materials: edge-to-edge desktop shell without inset margins, outer frame, outer rounding or max-size limits. A flowing blue/lavender mesh sits behind the navigation glass; the conversation remains opaque. Shared selected chat and conversation surfaces use concave 14px junctions with no gutter.
+- Motion: two slow, independent CSS gradient currents, constrained to the sidebar's visible area. No canvas or extra dependency. Pause in hidden tabs, hide behind full-screen mobile conversations, and provide a static mesh for reduced motion and opaque surfaces for reduced transparency.
 - Brand colors: #0056FF, #2277FF, #000000, #E3E7FC, #FFFFFF. Dark theme uses derived dark navy surfaces and higher-contrast foregrounds; semantic green/red are not brand accents.
 - Typography: system UI sans, readable 13–14px content, 23px section title, 31px empty-state title. No external fonts or images. Provisional original mail symbol and CSS speech glyph, not a final brand identity.
 - Composer: separate input and attachment toolbar, rounded 21px box, 72×40px luminous cyan/sky-blue send pill with upward arrow. Readable disabled state.

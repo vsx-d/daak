@@ -30,6 +30,25 @@ with sync_playwright() as p:
         page.goto(BASE)
         expect(page.get_by_role('heading',name='Good to see you.')).to_be_visible()
     a,b,c=pages
+    a.bring_to_front()
+    shots=Path(os.environ.get('DAAK_SHOTS','.impeccable/review'))
+    shots.mkdir(parents=True,exist_ok=True)
+    for width,height in [(1440,900),(1920,1080),(2560,1440),(900,720)]:
+        a.set_viewport_size({'width':width,'height':height})
+        box=a.locator('.app-shell').bounding_box()
+        assert box == {'x':0,'y':0,'width':width,'height':height},box
+        assert a.locator('.chat-region').evaluate('(el) => getComputedStyle(el).backgroundColor').startswith('rgb(')
+    a.set_viewport_size({'width':1440,'height':900})
+    motion=lambda: a.locator('.ambient-field').evaluate("el => getComputedStyle(el, '::before').transform")
+    a.screenshot(path=str(shots/'empty-light.png'))
+    starting_transform=motion()
+    a.wait_for_timeout(1800)
+    assert motion()!=starting_transform, 'Fluid backdrop should move'
+    a.screenshot(path=str(shots/'empty-light-motion.png'))
+    a.emulate_media(reduced_motion='reduce')
+    assert a.locator('.ambient-field').evaluate("el => getComputedStyle(el, '::before').animationName")=='none'
+    a.screenshot(path=str(shots/'empty-light-reduced.png'))
+    a.emulate_media(reduced_motion='no-preference')
     bcode=get_code(b); ccode=get_code(c)
     connect(a,bcode)
     expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=15000)
@@ -61,16 +80,16 @@ with sync_playwright() as p:
     assert Path(dl.value.path()).read_bytes()==payload
     b.get_by_role('button',name='Dismiss',exact=True).click()
     a.get_by_role('button',name='Dismiss',exact=True).click()
-    shots=Path(os.environ.get('DAAK_SHOTS','.impeccable/review'))
-    shots.mkdir(parents=True,exist_ok=True)
     a.screenshot(path=str(shots/'desktop.png'))
     a.get_by_role('button',name='Settings',exact=True).click()
     a.get_by_role('button',name='Theme Light').click()
     a.get_by_role('button',name='Close',exact=True).click()
     a.screenshot(path=str(shots/'dark.png'))
     a.set_viewport_size({'width':390,'height':844})
+    expect(a.locator('.ambient-field')).to_be_hidden()
     a.screenshot(path=str(shots/'mobile.png'))
     a.get_by_role('button',name='Back to chats').click()
+    expect(a.locator('.ambient-field')).to_be_visible()
     expect(a.locator('.chat-row')).to_have_count(2)
     a.screenshot(path=str(shots/'mobile-list.png'))
     a.locator('.chat-row').filter(has_text=bcode).click()
@@ -82,5 +101,5 @@ with sync_playwright() as p:
     send(a,'Still connected')
     expect(c.locator('.message-bubble').filter(has_text='Still connected')).to_be_visible()
     assert not errors,errors
-    print('PASS: consent, two concurrent local sessions, isolated chat state, byte-for-byte file transfer, theme/mobile, ephemeral disconnect')
+    print('PASS: full viewport, animated mesh, reduced motion, consent, concurrent local sessions, isolated chats, binary transfer, theme/mobile, ephemeral disconnect')
     context.close();browser.close()

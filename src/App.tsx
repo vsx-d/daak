@@ -1122,6 +1122,14 @@ export function App() {
     return () => engine.setPresenceVisible(false);
   }, []);
   useEffect(() => {
+    const syncVisibility = () => {
+      document.documentElement.dataset.pageHidden = String(document.hidden);
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, []);
+  useEffect(() => {
     const read = () => {
       if (location.hash.startsWith("#contact=")) {
         setImportValue(location.hash.slice(9));
@@ -1178,6 +1186,7 @@ export function App() {
   );
   return (
     <div className="app-background">
+      <div className="ambient-field" aria-hidden="true" />
       <div className={`app-shell ${mobileChat ? "mobile-chat-open" : ""}`}>
         <aside className="sidebar">
           <header className="sidebar-header">

@@ -18,7 +18,7 @@
   --ink: #17233a;
   --muted: #52617c;
   --chat: #fbfcff;
-  --glass: rgba(229, 237, 255, 0.7);
+  --glass: rgba(229, 237, 255, 0.52);
   --line: rgba(30, 64, 125, 0.13);
   --control: #eef2fa;
   --surface: #fff;
@@ -29,7 +29,6 @@
   --shadow: 0 21px 65px rgba(15, 45, 111, 0.17);
   --junction: 14px;
   --sidebar-width: 310px;
-  --radius: 15px;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -39,7 +38,7 @@
   --ink: #e9eefc;
   --muted: #aab8d2;
   --chat: #111a2b;
-  --glass: rgba(20, 37, 64, 0.77);
+  --glass: rgba(11, 24, 45, 0.53);
   --line: rgba(173, 193, 231, 0.14);
   --control: #202d43;
   --surface: #1b273c;
@@ -125,36 +124,80 @@ svg {
 .app-background {
   width: 100%;
   height: 100dvh;
-  padding: clamp(14px, 3.2vh, 34px) clamp(14px, 3vw, 46px);
-  display: grid;
-  place-items: center;
-  background: radial-gradient(ellipse at 15% 8%, #a8c4f9 0, transparent 46%),
-    radial-gradient(ellipse at 89% 20%, #e3e7fc 0, transparent 55%),
-    linear-gradient(135deg, #2277ff 0%, #b5d1ff 42%, #d4ddfb 75%, #7facff 100%);
+  position: relative;
+  overflow: hidden;
+  background: var(--chat);
 }
-:root[data-theme="dark"] .app-background {
-  background: radial-gradient(ellipse at 12% 10%, #163e81 0, transparent 50%),
-    radial-gradient(ellipse at 87% 85%, #0c388d 0, transparent 50%),
-    linear-gradient(140deg, #071224, #0d2e64 58%, #081422);
+/* The mesh lives behind the glass, not on top of text or controls. Its
+   animated area is bounded to the sidebar to avoid painting the whole chat. */
+.ambient-field {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--sidebar-width);
+  overflow: hidden;
+  pointer-events: none;
+  background: #b6cef9;
+}
+.ambient-field::before,
+.ambient-field::after {
+  content: "";
+  position: absolute;
+  inset: -24% -58%;
+  transform-origin: 50% 50%;
+}
+.ambient-field::before {
+  background:
+    radial-gradient(ellipse 34% 30% at 35% 24%, #2277ff 10%, transparent 100%),
+    radial-gradient(ellipse 38% 34% at 65% 70%, #0056ff 5%, transparent 100%),
+    radial-gradient(ellipse 35% 23% at 62% 36%, #8cdbff 10%, transparent 100%),
+    linear-gradient(145deg, #e3e7fc 12%, #a8c8fb 55%, #d8e7ff 90%);
+  animation: daak-fluid-flow 22s ease-in-out infinite alternate;
+}
+.ambient-field::after {
+  background:
+    radial-gradient(ellipse 32% 22% at 61% 24%, #f1f5ff 15%, transparent 100%),
+    radial-gradient(ellipse 34% 22% at 39% 57%, rgba(34, 119, 255, 0.92) 12%, transparent 100%),
+    radial-gradient(ellipse 41% 20% at 66% 83%, #95ddff 12%, transparent 100%);
+  animation: daak-fluid-current 29s ease-in-out infinite alternate;
+}
+:root[data-theme="dark"] .ambient-field {
+  background: #0b142a;
+}
+:root[data-theme="dark"] .ambient-field::before {
+  background:
+    radial-gradient(ellipse 34% 30% at 35% 24%, #0056ff 10%, transparent 100%),
+    radial-gradient(ellipse 38% 34% at 65% 70%, #2277ff 5%, transparent 100%),
+    radial-gradient(ellipse 35% 23% at 62% 36%, #195aa2 10%, transparent 100%),
+    linear-gradient(145deg, #0b142a 12%, #132950 55%, #0e1730 90%);
+}
+:root[data-theme="dark"] .ambient-field::after {
+  background:
+    radial-gradient(ellipse 32% 22% at 61% 24%, #3979d7 15%, transparent 100%),
+    radial-gradient(ellipse 34% 22% at 39% 57%, #0048d7 12%, transparent 100%),
+    radial-gradient(ellipse 41% 20% at 66% 83%, #2277ff 12%, transparent 100%);
+}
+@keyframes daak-fluid-flow {
+  0% { transform: translate(-8%, -7%) rotate(-12deg) scale(1.02); }
+  36% { transform: translate(9%, 12%) rotate(18deg) scale(1.13); }
+  70% { transform: translate(-11%, 4%) rotate(-8deg) scale(1.06); }
+  100% { transform: translate(8%, -10%) rotate(22deg) scale(1.12); }
+}
+@keyframes daak-fluid-current {
+  0% { transform: translate(10%, 9%) rotate(10deg) scale(1.02); }
+  42% { transform: translate(-13%, -11%) rotate(-17deg) scale(1.16); }
+  100% { transform: translate(12%, -3%) rotate(12deg) scale(1.04); }
+}
+:root[data-page-hidden="true"] .ambient-field::before,
+:root[data-page-hidden="true"] .ambient-field::after {
+  animation-play-state: paused;
 }
 .app-shell {
+  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   width: 100%;
-  max-width: 1540px;
   height: 100%;
-  max-height: 1100px;
-  border-radius: var(--radius);
-  background: var(--glass);
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(24px) saturate(125%);
-  -webkit-backdrop-filter: blur(24px) saturate(125%);
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.43);
-  isolation: isolate;
-}
-:root[data-theme="dark"] .app-shell {
-  border-color: rgba(135, 168, 226, 0.2);
 }
 .sidebar {
   min-width: 0;
@@ -163,6 +206,15 @@ svg {
   min-height: 0;
   position: relative;
   color: var(--ink);
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(115%);
+  -webkit-backdrop-filter: blur(18px) saturate(115%);
+  --muted: #304564;
+  --sidebar-accent: #003aab;
+}
+:root[data-theme="dark"] .sidebar {
+  --muted: #b6c5df;
+  --sidebar-accent: #accdff;
 }
 .sidebar-header {
   height: 74px;
@@ -1226,9 +1278,6 @@ button.setting-row:hover {
   :root {
     --sidebar-width: 280px;
   }
-  .app-background {
-    padding: 17px;
-  }
   .sidebar-header {
     padding-left: 20px;
   }
@@ -1253,25 +1302,16 @@ button.setting-row:hover {
   :root {
     --sidebar-width: 100%;
   }
-  .app-background {
-    padding: 0;
-    background: var(--chat);
-    height: 100dvh;
-  }
   .app-shell {
     display: flex;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    max-height: none;
-    backdrop-filter: none;
-    background: var(--chat);
   }
   .sidebar {
     width: 100%;
     flex: 1;
-    background: linear-gradient(145deg, var(--glass), var(--chat));
     padding-top: env(safe-area-inset-top);
+  }
+  .app-background:has(.mobile-chat-open) .ambient-field {
+    display: none;
   }
   .sidebar-header {
     height: 65px;
@@ -1382,6 +1422,10 @@ button.setting-row:hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .ambient-field::before,
+  .ambient-field::after {
+    animation: none;
+  }
   *,
   *::before,
   *::after {
@@ -1391,11 +1435,15 @@ button.setting-row:hover {
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .app-shell {
+  .ambient-field {
+    display: none;
+  }
+  .sidebar {
+    -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: #e3e7fc;
   }
-  :root[data-theme="dark"] .app-shell {
+  :root[data-theme="dark"] .sidebar {
     background: #172238;
   }
   .dialog::backdrop {
