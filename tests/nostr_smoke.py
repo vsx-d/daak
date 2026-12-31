@@ -2,6 +2,7 @@
 Set DAAK_NETWORK_TEST_URL to the explicit nostr-integration build.
 """
 import os
+import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 BASE = os.environ.get("DAAK_NETWORK_TEST_URL", "http://127.0.0.1:4175")
@@ -80,7 +81,7 @@ with sync_playwright() as p:
     print("PASS: permanent signed identity, authenticated presence and chat",flush=True)
     if os.environ.get("DAAK_RTC_SIMULATION") == "1":
         a.evaluate("() => {const pc=window.__testPCs.findLast(pc=>pc.connectionState==='connected' && pc.channels.has(6)); if(!pc) throw Error('No active chat PC'); pc.close();}")
-        expect(a.locator(".chat-subtitle")).to_contain_text("Reconnecting",timeout=10000)
+        expect(a.locator(".chat-subtitle")).to_have_text(re.compile("Waiting for peer|Reconnecting"),timeout=10000)
         for page in (a,b):
             expect(page.locator(".chat-subtitle")).to_contain_text("Connected",timeout=45000)
             expect(page.locator(".message-bubble").filter(has_text="Verified Nostr message")).to_be_visible()

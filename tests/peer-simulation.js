@@ -60,6 +60,7 @@ export default class Peer extends Events {
   }
   connect(peer,options={}) {
     if(!this.open)throw Error('Registration not ready');
+    console.debug('Test logical dial',options.label||'manual-chat');
     const id='dc_'+crypto.randomUUID(),fp=fingerprint(),label=options.label||id;
     const c=new Connection(this,peer,id,label,fp,'');this.connections.set(id,c);
     this.send({kind:'dial',to:peer,id,label,fp});return c;

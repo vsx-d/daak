@@ -3,8 +3,8 @@
 import { joinRoom, getRelaySockets, type Room, type DataPayload, type JsonValue } from "@trystero-p2p/nostr";
 import type { SignalConnection } from "./signaling";
 import { PRESENCE_LABEL, DEFAULT_LABEL } from "./signaling";
-
-const LABELS = new Set([DEFAULT_LABEL, PRESENCE_LABEL, "daak-auto-v1", "daak-auto-open-v1", "ghostlink-resume-v1"]);
+import { RESUME_PRESENCE_LABEL } from "./recovery";
+const LABELS = new Set([DEFAULT_LABEL, PRESENCE_LABEL, "daak-auto-v1", "daak-auto-open-v1", "ghostlink-resume-v1", RESUME_PRESENCE_LABEL]);
 const validRoute = (route: unknown): route is string =>
   typeof route === "string" && /^(?:gl2-[a-f0-9]{64}|vchat-[a-z]{3,7}\d{4})$/.test(route);
 const inboxRoute = (route: string) => route.replace(/^glp-([a-f0-9]{64})$/, "gl2-$1");
@@ -226,6 +226,8 @@ export class NostrTransport {
   private probes = new WeakMap<Inbox, () => void>();
   private factories = new WeakMap<Inbox, (target: string, label: string) => NostrConnection>();
   dial(target: string, label: string): SignalConnection {
+    if (import.meta.env.MODE === "nostr-integration" || import.meta.env.MODE === "hybrid-integration" || import.meta.env.MODE === "hybrid-simulation")
+      console.debug("Test logical dial", label);
     const route = inboxRoute(target);
     if (!validRoute(route) || route === this.route || !LABELS.has(label)) throw Error("Invalid rendezvous target");
     const entry = this.inbox(route);

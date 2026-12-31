@@ -1,5 +1,6 @@
 """Separate profiles: real WebRTC by default, or explicit test-only simulation."""
 import os
+import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -108,7 +109,7 @@ with sync_playwright() as p:
         if (!channel) throw Error('No open PeerJS messaging channel');
         channel.close(); return channel.label;
     }""")
-    expect(a.locator('.chat-subtitle')).to_contain_text('Reconnecting',timeout=10000)
+    expect(a.locator('.chat-subtitle')).to_have_text(re.compile('Waiting for peer|Reconnecting'),timeout=10000)
     connected(a); connected(b)
     expect(a.locator('.chat-row')).to_have_count(1)
     expect(b.locator('.chat-row')).to_have_count(2)
@@ -154,7 +155,7 @@ with sync_playwright() as p:
     # A silent auto-open attempt cannot prompt an unsaved peer. A deliberate
     # manual reconnect still requests fresh consent.
     expect(b.get_by_role('heading',name='Connection request')).to_have_count(0)
-    a.get_by_role('button',name='Reconnect',exact=True).click()
+    a.get_by_role('button',name=re.compile('^(Connect|Reconnect)$')).click()
     expect(b.get_by_role('heading',name='Connection request')).to_be_visible(timeout=25000)
     b.get_by_role('button',name='Accept',exact=True).click()
     connected(a); connected(b)

@@ -90,11 +90,15 @@ with sync_playwright() as p:
     a.locator('.chat-row').filter(has_text='Bob').click()
     expect(a.locator('.message-bubble').filter(has_text='Trusted history')).to_be_visible()
     expect(a.get_by_role('heading',name='Conversation ended')).to_be_visible()
-    # Restart both browsers to clear the in-memory pause. Persistent opt-out
-    # must still prevent silent connection after fresh presence checks.
+    # Restart both browsers. Persistent End and opt-out must still prevent
+    # silent connection after fresh presence checks.
     b.reload()
+    expect(b.locator('.network-state')).to_contain_text('Online',timeout=25000)
+    a.bring_to_front()
     a.get_by_role('button',name='Contacts',exact=True).click()
-    expect(a.locator('.chat-row').filter(has_text='Bob')).to_contain_text('Online',timeout=25000)
+    # An in-flight miss may consume the discovery timeout before the next
+    # 15-second foreground scan; do not force a refresh in this regression.
+    expect(a.locator('.chat-row').filter(has_text='Bob')).to_contain_text('Online',timeout=60000)
     a.wait_for_timeout(16000)
     a.get_by_role('button',name='Chats',exact=True).click()
     a.locator('.chat-row').filter(has_text='Bob').click()

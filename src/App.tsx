@@ -74,6 +74,7 @@ const stateLabels: Record<SessionView["state"], string> = {
   closed: "Session ended",
   failed: "Connection failed",
 };
+const sessionLabel = (s: SessionView) => s.waitingForPeer ? "Waiting for peer" : stateLabels[s.state];
 const time = (ms: number) =>
   new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
@@ -540,7 +541,7 @@ function Chat({
     );
   const name = session?.name ?? contact!.name;
   const status = (!session || ["closed", "failed"].includes(session.state)) && contact && presence === "offline"
-    ? "Offline" : session ? stateLabels[session.state] : "Not connected";
+    ? "Offline" : session ? sessionLabel(session) : "Not connected";
   const active = session?.state === "connected";
   return (
     <main className="conversation">
@@ -651,7 +652,7 @@ function Chat({
             </div>
             {session.state !== "connected" && (
               <div className="chat-state compact">
-                <span className="spinner" />
+                {session.waitingForPeer ? <MessageCircle size={28} /> : <span className="spinner" />}
                 <h2>{status}</h2>
                 <p>
                   {session.error ||
@@ -1149,7 +1150,7 @@ function DetailsDialog({
           online={session?.state === "connected"}
         />
         <h2>{name}</h2>
-        <p>{session ? stateLabels[session.state] : "Saved contact"}</p>
+        <p>{session ? sessionLabel(session) : "Saved contact"}</p>
         {(session?.profileName ?? contact?.profileName) &&
           (session?.profileName ?? contact?.profileName) !== name && (
             <small>
@@ -1765,7 +1766,7 @@ export function App() {
                           ? s.typing
                             ? "Typing…"
                             : s.messages.at(-1)?.text || "Connected"
-                          : stateLabels[s.state]}
+                          : sessionLabel(s)}
                       </small>
                     </div>
                     {s.state === "incoming" ? (

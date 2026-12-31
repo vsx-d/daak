@@ -70,6 +70,7 @@ export interface SessionView {
   historyStatus?: string;
   historySupported?: boolean;
   archived?: boolean;
+  waitingForPeer?: boolean;
 }
 export interface IdentityView {
   mode: Mode;

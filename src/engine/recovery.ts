@@ -1,5 +1,6 @@
 // GHOSTLINK v3.1 recovery wire format, isolated from session/UI state.
 export const RESUME_LABEL = "ghostlink-resume-v1";
+export const RESUME_PRESENCE_LABEL = "daak-resume-presence-v1";
 export const RESUME_MS = 120_000;
 export const isSecret = (x: unknown): x is string =>
   typeof x === "string" && /^[a-f0-9]{64}$/.test(x);
@@ -27,6 +28,7 @@ export async function resumeProof(
   role: "initiator" | "receiver",
   challenge: string,
   context: string,
+  domain = RESUME_LABEL,
 ) {
   if (!isSecret(secret) || !isSecret(challenge))
     throw Error("Invalid recovery data");
@@ -39,7 +41,7 @@ export async function resumeProof(
     ["sign"],
   );
   const msg = new TextEncoder().encode(
-    `ghostlink-resume-v1|${role}|${challenge}|${context}`,
+    `${domain}|${role}|${challenge}|${context}`,
   );
   return Array.from(
     new Uint8Array(await crypto.subtle.sign("HMAC", key, msg)),
