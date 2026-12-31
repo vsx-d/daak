@@ -50,6 +50,18 @@ jobs:
           trap 'kill "$signal" "$web" 2>/dev/null || true' EXIT
           DAAK_SIMULATION=1 python -u tests/network_smoke.py
           DAAK_SIMULATION=1 python -u tests/trusted_smoke.py
+      - name: Private rendezvous discovery regression
+        if: always()
+        run: |
+          npm run build -- --mode hybrid-simulation --outDir dist-hybrid-simulation
+          node tests/simulated-signaling.mjs &
+          signal=$!
+          DAAK_RTC_SIMULATION=1 node tests/nostr-relay.mjs &
+          relay=$!
+          python -m http.server 4176 --bind 127.0.0.1 --directory dist-hybrid-simulation &
+          web=$!
+          trap 'kill "$signal" "$relay" "$web" 2>/dev/null || true' EXIT
+          DAAK_RTC_SIMULATION=1 DAAK_NETWORK_TEST_URL=http://127.0.0.1:4176 python -u tests/warm_discovery_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

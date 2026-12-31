@@ -1,6 +1,7 @@
 // GHOSTLINK's signaling boundary. Application packets and DTLS identity proofs
 // are independent of the discovery mechanism.
 import Peer, { type PeerJSOption } from "peerjs";
+import type { PairCredential } from "./rendezvous";
 import type { NostrTransport } from "./nostr-transport";
 
 export const PRESENCE_LABEL = "ghostlink-presence-v1";
@@ -29,6 +30,7 @@ export class SignalingManager {
   private disposed = false;
   private usable = false;
   private blocked = false;
+  private pairs: PairCredential[] = [];
   // Test-only modes never contact public services.
   readonly enabled = import.meta.env.MODE !== "simulation" && import.meta.env.MODE !== "integration";
   readonly nostrOnly = import.meta.env.MODE === "nostr-integration";
@@ -36,6 +38,7 @@ export class SignalingManager {
   constructor(
     private incoming: (raw: SignalConnection) => void,
     private changed: () => void,
+    private pairChanged: (id: string, available: boolean) => void,
   ) {}
   createPeer(route: string, options: PeerJSOption) {
     return new Peer(route, options);
@@ -48,9 +51,13 @@ export class SignalingManager {
     this.primary = undefined;
     this.loading = undefined;
     this.usable = false;
+    if (route !== this.route) this.pairs = [];
     this.route = route;
     this.config = config;
   }
+  setPairs(pairs: PairCredential[]) { this.pairs = pairs; this.primary?.setPairs(pairs); }
+  pairManaged(id: string) { return this.primary?.pairManaged(id) ?? false; }
+  pairAvailable(id: string) { return this.primary?.pairAvailable(id) ?? false; }
   // Load separately from the startup UI, but register the primary immediately
   // once onboarding finishes. PeerJS is kept reachable as a standby listener.
   warm() {
@@ -70,8 +77,11 @@ export class SignalingManager {
         if (generation !== this.generation || this.disposed) return;
         this.usable = ready;
         this.changed();
+      }, (id, available) => {
+        if (generation === this.generation && !this.disposed) this.pairChanged(id, available);
       });
       this.primary = primary;
+      primary.setPairs(this.pairs);
       return primary;
     }).catch(() => undefined).finally(() => {
       if (generation === this.generation) this.loading = undefined;
