@@ -129,7 +129,7 @@ export class NostrTransport {
       if (idle) this.leave(idle[0], idle[1]);
     }
     if (this.stopped || this.rooms.size >= MAX_ROOMS) throw Error("Too many discovery channels");
-    const local = import.meta.env.MODE === "nostr-integration" || import.meta.env.MODE === "hybrid-integration";
+    const local = import.meta.env.MODE === "nostr-integration" || import.meta.env.MODE === "hybrid-integration" || import.meta.env.MODE === "hybrid-simulation";
     const room = joinRoom({
       appId: "daak-ghostlink-nostr-v1",
       // No separate persistent Trystero identity; GHOSTLINK authenticates its

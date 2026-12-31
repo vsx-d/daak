@@ -95,8 +95,8 @@ type Session = {
   historyOutgoing?: string;
   automatic?: boolean;
   autoOpen?: boolean;
-  alternativeTried?: boolean;
-  alternatePending?: boolean;
+  fallbackTried?: boolean;
+  nostrPending?: boolean;
 };
 const AUTO_LABEL = "daak-auto-v1";
 const AUTO_OPEN_LABEL = "daak-auto-open-v1";
@@ -144,7 +144,7 @@ export class DaakEngine {
       if (this.signal.ready) this.startPresence();
     },
   );
-  private alternateProbeAt = new Map<string, number>();
+  private nostrProbeMissAt = new Map<string, number>();
   private bus?: BroadcastChannel;
   private sessions = new Map<string, Session>();
   private contacts: Contact[] = [];
@@ -224,7 +224,7 @@ export class DaakEngine {
     const base = util.defaultConfig;
     // The integration build uses a loopback-only PeerServer and actual WebRTC.
     // Normal builds continue to use the public PeerJS signaling service.
-    if (import.meta.env.MODE === "integration" || import.meta.env.MODE === "nostr-integration" || import.meta.env.MODE === "hybrid-integration") {
+    if (import.meta.env.MODE === "integration" || import.meta.env.MODE === "nostr-integration" || import.meta.env.MODE === "hybrid-integration" || import.meta.env.MODE === "hybrid-simulation") {
       return {
         host: "127.0.0.1",
         port: 9000,
@@ -334,7 +334,7 @@ export class DaakEngine {
   private online = () => {
     if((this.peer?.open&&!this.peer.disconnected)||this.signal.ready){this.identity.status="online";this.identity.error=undefined;this.emit();}
     if (this.profile.name) this.signal.warm();
-    if ((!this.peer?.open || this.peer.disconnected) && !this.signal.alternateOnly) this.scheduleSignal(true);
+    if ((!this.peer?.open || this.peer.disconnected) && !this.signal.nostrOnly) this.scheduleSignal(true);
     else this.refreshPresence();
   };
   // Sharing a contact card never disconnects temporary sessions or changes signaling mode.
@@ -351,22 +351,23 @@ export class DaakEngine {
     const cached=this.cardPreviews.get(card.id);
     if(cached && Date.now()-cached.at<60000)return cached.avatar;
     const route="glp-"+card.id.slice(4);
-    const probe=async(raw:SignalConnection,timeout:number)=>new Promise<string|undefined>(resolve=>{
+    const probe=async(raw:SignalConnection,timeout:number)=>new Promise<{complete:boolean;avatar?:string}>(resolve=>{
       let ended=false,opened=false;
       const nonce=identityProtocol.presenceNonce();
-      const finish=(avatar?:string)=>{if(ended)return;ended=true;clearTimeout(timer);safeClose(()=>raw.close());resolve(avatar);};
+      const finish=(complete=false,avatar?:string)=>{if(ended)return;ended=true;clearTimeout(timer);safeClose(()=>raw.close());resolve({complete,avatar});};
       const timer=setTimeout(()=>finish(),timeout);
       const send=()=>{if(opened||ended)return;opened=true;try{raw.send({gl:"presence-challenge",nonce,card:value});}catch{finish();}};
       raw.on("open",send);raw.on("close",()=>finish());raw.on("error",()=>finish());
       raw.on("data",async d=>{try{
-        if(!packet(d)||d.gl!=="presence-proof"||d.pub!==card.pub||!await identityProtocol.verifyPresence(card.pub,nonce,raw.peerConnection,d.sig))return finish();
-        finish(validAvatar(d.avatar)?d.avatar:undefined);
-      }catch{finish();}});
+        if(!packet(d)||d.gl!=="presence-proof"||d.pub!==card.pub||!await identityProtocol.verifyPresence(card.pub,nonce,raw.peerConnection,d.sig))return finish(true);
+        finish(true,validAvatar(d.avatar)?d.avatar:undefined);
+      }catch{finish(true);}});
       if(raw.open)send();
     });
-    let avatar:string|undefined;
-    if(this.presencePeer?.open)try{avatar=await probe(this.presencePeer.connect(route,{label:PRESENCE_LABEL,reliable:true}) as SignalConnection,4500);}catch{/* offline */}
-    if(!avatar&&this.signal.enabled&&this.signal.ready)try{avatar=await probe(await this.signal.dial(route,PRESENCE_LABEL),10000);}catch{/* offline */}
+    let result:{complete:boolean;avatar?:string}={complete:false};
+    if(this.signal.enabled&&this.signal.ready)try{result=await probe(await this.signal.dial(route,PRESENCE_LABEL),10000);}catch{/* standby below */}
+    if(!result.complete&&this.presencePeer?.open)try{result=await probe(this.presencePeer.connect(route,{label:PRESENCE_LABEL,reliable:true}) as SignalConnection,4500);}catch{/* offline */}
+    const avatar=result.avatar;
     if(this.cardPreviews.size>=32)this.cardPreviews.delete(this.cardPreviews.keys().next().value!);
     this.cardPreviews.set(card.id,{avatar,at:Date.now()});
     if(avatar&&this.contacts.some(c=>c.id===card.id&&c.pub===card.pub))try{this.persistContacts(this.contacts.map(c=>c.id===card.id?{...c,avatar}:c));}catch{/* preview still usable */}
@@ -424,13 +425,13 @@ export class DaakEngine {
   retrySignaling() {
     if (Date.now() - this.refreshAt < 3000) return;
     this.refreshAt = Date.now();
-    this.alternateProbeAt.clear();
+    this.nostrProbeMissAt.clear();
     this.lastPresenceAt=0;
     this.autoAttempt.clear();
     if (this.profile.name) this.signal.retry();
     if(this.presencePeer?.disconnected&&!this.presencePeer.destroyed)try{this.presencePeer.reconnect();}catch{/* retry on main reopen */}
     this.refreshPresence();
-    if (this.signal.alternateOnly || (this.peer?.open && !this.peer.disconnected)) return;
+    if (this.signal.nostrOnly || (this.peer?.open && !this.peer.disconnected)) return;
     this.scheduleSignal(true);
   }
   private boot() {
@@ -448,15 +449,21 @@ export class DaakEngine {
     if (!route) return;
     this.signal.configure(route, this.options().config);
     if (this.profile.name) this.signal.warm();
-    if (this.signal.alternateOnly) {
-      this.startPresence();
-      return;
-    }
     if (this.signal.ready) {
       this.identity.status = "online";
       this.emit();
-      this.startPresence();
     }
+    this.startPresence();
+    if (!this.signal.nostrOnly) this.startStandby(route);
+  }
+  private startStandby(route: string) {
+    if (this.disposed || this.signal.nostrOnly || this.routeId() !== route) return;
+    if (this.profile.name) this.signal.warm();
+    clearTimeout(this.signalTimer);
+    this.signalTimer = undefined;
+    const old = this.peer;
+    this.peer = undefined;
+    safeClose(() => old?.destroy());
     try {
       const p = this.signal.createPeer(route, this.options());
       this.peer = p;
@@ -490,16 +497,16 @@ export class DaakEngine {
         if (this.peer === p) {
           this.identity.status = this.signal.ready ? "online" : "offline";
           this.emit();
-          this.closePresence();
-          if (this.signal.ready) this.startPresence();
+          // A standby outage must not interrupt primary Nostr probes or chats.
+          this.startPresence();
           this.scheduleSignal();
         }
       });
       p.on("close", () => {
         if (this.peer === p) {
           this.identity.status = this.signal.ready ? "online" : "offline";
-          this.closePresence();
-          if (this.signal.ready) this.startPresence();
+          // A standby outage must not interrupt primary Nostr probes or chats.
+          this.startPresence();
           this.emit();
           this.scheduleSignal();
         }
@@ -527,7 +534,7 @@ export class DaakEngine {
             error.peer ||
             error.message.match(/(?:gl2-[a-f0-9]{64}|vchat-[a-z]+\d{4})/)?.[0];
           for (const s of this.live())
-            if (s.view.remoteId === target && !s.link?.open && !s.alternatePending && s.link?.transport !== "nostr")
+            if (s.view.remoteId === target && !s.link?.open && s.link?.transport === "peerjs")
               this.transportFailed(s, "Contact unavailable. Try again.");
           return;
         }
@@ -546,7 +553,7 @@ export class DaakEngine {
     }
   }
   private scheduleSignal(immediate = false) {
-    if (this.disposed || this.signal.alternateOnly) return;
+    if (this.disposed || this.signal.nostrOnly) return;
     if (this.signalTimer && !immediate) {
       clearTimeout(this.signalTimer);
     }
@@ -574,7 +581,8 @@ export class DaakEngine {
           this.scheduleSignal();
           return;
         }
-        this.boot();
+        const route = this.routeId();
+        if (route) this.startStandby(route);
       },
       immediate
         ? 0
@@ -818,8 +826,8 @@ export class DaakEngine {
   }
   private dial(s: Session, resuming: boolean) {
     if (!this.sessions.has(s.view.id)) return;
-    s.alternativeTried = false;
-    s.alternatePending = false;
+    s.fallbackTried = false;
+    s.nostrPending = false;
     const local = resuming
       ? s.recovery?.local
       : this.identity.mode === "temporary";
@@ -846,81 +854,83 @@ export class DaakEngine {
     }
     this.dialNetwork(s, resuming);
   }
-  private dialNetwork(
+  private dialNetwork(s: Session, resuming: boolean) {
+    if (!this.sessions.has(s.view.id) || !LIVE.has(s.view.state) || s.link || s.nostrPending) return;
+    if (this.signal.enabled) this.dialNostr(s, resuming);
+    else this.dialPeer(s, resuming);
+  }
+  private dialPeer(
     s: Session,
     resuming: boolean,
     deadline = Math.min(
-      Date.now() + (this.signal.enabled ? 5_000 : 10_000),
+      Date.now() + (this.signal.enabled ? 5000 : 10000),
       resuming ? (s.recovery?.until ?? Infinity) : Infinity,
     ),
   ) {
-    if (!this.sessions.has(s.view.id) || !LIVE.has(s.view.state) || s.link || s.alternatePending)
-      return;
-    if (this.signal.alternateOnly) {
-      this.dialAlternate(s, resuming);
-      return;
-    }
+    if (!this.sessions.has(s.view.id) || !LIVE.has(s.view.state) || s.link || s.nostrPending) return;
     if (!this.peer?.open || this.peer.disconnected) {
       if (Date.now() >= deadline) {
-        this.transportFailed(s, "Signaling unavailable. Try again or use another network.");
+        this.lost(s, "Signaling unavailable. Check both networks and retry.");
         return;
       }
-      // setMode() starts registration asynchronously. An online presence
-      // probe does not mean our new messaging route is registered yet.
-      if (
-        !resuming &&
-        s.view.error !== "Registering with the signaling server…"
-      ) {
-        s.view.error = "Registering with the signaling server…";
+      if (!resuming && s.view.error !== "Waiting for PeerJS signaling…") {
+        s.view.error = "Waiting for PeerJS signaling…";
         this.emit();
       }
       clearTimeout(s.timer);
-      s.timer = setTimeout(() => this.dialNetwork(s, resuming, deadline), 150);
+      s.timer = setTimeout(() => this.dialPeer(s, resuming, deadline), 150);
       return;
     }
     try {
-      this.attachRemote(
-        s,
-        this.peer.connect(s.view.remoteId, {
-          reliable: true,
-          ...(resuming ? { label: RESUME_LABEL } : s.automatic ? { label: s.autoOpen ? AUTO_OPEN_LABEL : AUTO_LABEL } : {}),
-        }),
-        resuming,
-      );
+      this.attachRemote(s, this.peer.connect(s.view.remoteId, {
+        reliable: true,
+        ...(resuming ? { label: RESUME_LABEL } : s.automatic ? { label: s.autoOpen ? AUTO_OPEN_LABEL : AUTO_LABEL } : {}),
+      }), resuming);
     } catch {
-      this.transportFailed(s, "Unable to connect.");
+      this.lost(s, "Unable to connect via PeerJS.");
     }
   }
   private transportFailed(s: Session, why: string) {
-    // A fallback is only safe before the original data channel has opened.
-    // Never reinterpret a decline, failed proof or expired consent as a retry.
-    if (!s.view.incoming && this.signal.enabled && !s.alternativeTried &&
-        !s.alternatePending && !s.link?.open && s.link?.transport !== "nostr" &&
-        !s.recovery?.local && LIVE.has(s.view.state)) {
-      this.dialAlternate(s, !!s.recovery);
+    // Only pre-open transport failures qualify for switching signaling.
+    // Consent, verification and recovery proofs are never bypassed.
+    if (!s.view.incoming && this.signal.enabled && !this.signal.nostrOnly &&
+        !s.fallbackTried && !s.nostrPending && s.link?.transport === "nostr" &&
+        !s.link.open && !s.recovery?.local && LIVE.has(s.view.state)) {
+      this.dialFallback(s, !!s.recovery);
       return;
     }
     this.lost(s, why);
   }
-  private dialAlternate(s: Session, resuming: boolean) {
-    if (s.alternatePending || s.alternativeTried) return;
+  private dialFallback(s: Session, resuming: boolean) {
+    if (this.signal.nostrOnly || s.fallbackTried) {
+      this.lost(s, "Trystero discovery unavailable. Try again.");
+      return;
+    }
     this.detach(s);
-    s.alternativeTried = true;
-    s.alternatePending = true;
-    const generation = ++s.generation;
-    s.view.error = "Trying alternative signaling…";
+    s.fallbackTried = true;
+    s.view.error = "Trystero unavailable. Trying PeerJS…";
     this.emit();
+    this.dialPeer(s, resuming);
+  }
+  private dialNostr(s: Session, resuming: boolean) {
+    this.detach(s);
+    s.nostrPending = true;
+    const generation = ++s.generation;
+    const current = () => s.generation === generation && s.nostrPending &&
+      LIVE.has(s.view.state) && this.sessions.get(s.view.id) === s;
+    const timeout = this.signal.nostrOnly || !this.peer?.open ? 18000 : 12000;
+    const deadline = Math.min(Date.now() + timeout, resuming ? s.recovery?.until ?? Infinity : Infinity);
+    s.view.error = "Discovering via Trystero…";
+    this.emit();
+    // Bound module loading as well as rendezvous. A late result is closed.
+    s.timer = setTimeout(() => { if (current()) this.dialFallback(s, resuming); }, Math.max(0,deadline-Date.now()));
     const label = resuming ? RESUME_LABEL : s.automatic ? (s.autoOpen ? AUTO_OPEN_LABEL : AUTO_LABEL) : undefined;
     void this.signal.dial(s.view.remoteId, label).then(raw => {
-      if (s.generation !== generation || !s.alternatePending || !LIVE.has(s.view.state) || !this.sessions.has(s.view.id)) {
-        raw.close(); return;
-      }
-      s.alternatePending = false;
-      this.attachRemote(s, raw, resuming);
+      if (!current()) { raw.close(); return; }
+      s.nostrPending = false;
+      this.attachRemote(s, raw, resuming, deadline);
     }).catch(() => {
-      if (s.generation !== generation || !s.alternatePending) return;
-      s.alternatePending = false;
-      this.lost(s, "Alternative signaling unavailable. Try again.");
+      if (current()) this.dialFallback(s, resuming);
     });
   }
   private incoming(raw: SignalConnection) {
@@ -1082,7 +1092,7 @@ export class DaakEngine {
     this.emit();
     return link;
   }
-  private attachRemote(s: Session, raw: SignalConnection, resuming: boolean) {
+  private attachRemote(s: Session, raw: SignalConnection, resuming: boolean, deadline?: number) {
     const owner: FileOwner = {
       id: raw.connectionId,
       local: false,
@@ -1105,7 +1115,7 @@ export class DaakEngine {
       s.timer = setTimeout(() => { if (s.link === link && !link.open) this.transportFailed(s, "PeerJS connection timed out."); }, 8000);
     } else if (link.transport === "nostr") {
       clearTimeout(s.timer);
-      s.timer = setTimeout(() => { if (s.link === link && !link.open) this.lost(s, "Alternative discovery timed out."); }, 20000);
+      s.timer = setTimeout(() => { if (s.link === link && !link.open) this.transportFailed(s, "Trystero discovery timed out."); }, Math.max(0, (deadline ?? Date.now() + 20000) - Date.now()));
     }
     raw.on("open", () => {
       owner.pc = raw.peerConnection;
@@ -1558,7 +1568,7 @@ export class DaakEngine {
     clearTimeout(s.timer);
     clearTimeout(s.retry);
     s.localSeek = undefined;
-    s.alternatePending = false;
+    s.nostrPending = false;
     clearTimeout(s.typingTimer);
     s.view.typing = false;
     s.view.historyRequest = undefined;
@@ -2265,10 +2275,11 @@ export class DaakEngine {
   }
   private startPresence() {
     if (this.disposed) return;
+    if (this.profile.name) this.signal.warm();
     if (!this.presenceTimer) this.presenceTimer = setInterval(() => this.startPresence(), 8000);
     if(this.presencePeer?.destroyed)this.presencePeer=undefined;
     if(this.presencePeer?.disconnected&&!this.presencePeer.destroyed)try{this.presencePeer.reconnect();}catch{/* Nostr fallback remains available */}
-    if (this.presencePeer || !this.peer?.open || this.signal.alternateOnly) {
+    if (this.presencePeer || !this.peer?.open || this.signal.nostrOnly) {
       this.refreshPresence();
       return;
     }
@@ -2309,8 +2320,7 @@ export class DaakEngine {
     }
   }
   refreshPresence() {
-    const p = this.presencePeer;
-    if ((!p?.open && !this.signal.ready) || !this.presenceChecking) return;
+    if ((!this.presencePeer?.open && !this.signal.ready) || !this.presenceChecking) return;
     if(this.probes.size){this.presenceRefreshPending=true;return;}
     this.presenceRefreshPending=false;
     if(document.hidden && Date.now()-this.lastPresenceAt<45000)return;
@@ -2318,12 +2328,7 @@ export class DaakEngine {
     const gen = ++this.presenceGeneration;
     const queue = this.contacts.slice();
     const pump = () => {
-      if (
-        gen !== this.presenceGeneration ||
-        !this.presenceChecking ||
-        this.presencePeer !== p
-      )
-        return;
+      if (gen !== this.presenceGeneration || !this.presenceChecking) return;
       while (this.probes.size < 3 && queue.length) {
         const c = queue.shift()!;
         if (this.find(c.id)?.view.state === "connected") {
@@ -2331,10 +2336,10 @@ export class DaakEngine {
           continue;
         }
         this.presence[c.id] = "checking";
-        const nonce = identityProtocol.presenceNonce();
-        let raw: SignalConnection | undefined, done = false, alternate = false;
+        let raw: SignalConnection | undefined, done = false;
         let timer: ReturnType<typeof setTimeout>;
         let attempt = 0;
+        let transport: "nostr" | "peerjs" = "nostr";
         const finish = (state: Presence) => {
           if (done) return;
           done = true;
@@ -2351,6 +2356,7 @@ export class DaakEngine {
         const bind = (connection: SignalConnection, token: number) => {
           if (done || token !== attempt || gen !== this.presenceGeneration) { connection.close(); return; }
           raw = connection;
+          const nonce = identityProtocol.presenceNonce();
           let openedOnce=false;
           const opened = async () => {
             if(openedOnce||done||token!==attempt)return;
@@ -2360,7 +2366,7 @@ export class DaakEngine {
               const auto = !!own && this.canAuto(c.id);
               const sig = auto && own ? await identityProtocol.presenceProof(own, nonce, connection.peerConnection) : undefined;
               if (!done && token === attempt) connection.send({ gl: "presence-challenge", nonce, ...(auto && own && sig ? { pub: own.pub, sig, auto: true } : {}) });
-            } catch { if (token === attempt) finish("unknown"); }
+            } catch { if (!done && token === attempt) finish("unknown"); }
           };
           connection.on("open", opened);
           if (connection.open) void opened();
@@ -2370,36 +2376,46 @@ export class DaakEngine {
               if (!packet(d) || d.gl !== "presence-proof" || d.pub !== c.pub) { finish("unknown"); return; }
               const verified = await identityProtocol.verifyPresence(c.pub, nonce, connection.peerConnection, d.sig);
               if (done || token !== attempt) return;
+              if (verified && transport === "nostr") this.nostrProbeMissAt.delete(c.id);
               if (verified && d.mutual === true && this.canAuto(c.id)) this.maybeAuto(c.id);
               finish(verified ? "online" : "unknown");
-            } catch { finish("unknown"); }
+            } catch { if (!done && token === attempt) finish("unknown"); }
           });
           connection.on("error", () => { if (token === attempt) failed("unknown"); });
           connection.on("close", () => { if (token === attempt) failed("unknown"); });
         };
-        const failed = (state: Presence) => {
-          if (done) return;
-          // Unknown is honest when only DHT/relay discovery timed out.
-          if (alternate || !this.signal.enabled || !this.signal.ready ||
-              Date.now() - (this.alternateProbeAt.get(c.id) ?? 0) < (document.hidden ? 45000 : 12000)) {
-            finish(alternate || this.signal.enabled ? "unknown" : state);
-            return;
-          }
-          alternate = true;
-          this.alternateProbeAt.set(c.id, Date.now());
+        const startPeer = () => {
+          const p = this.presencePeer;
+          if (!p?.open || p.disconnected) { finish("unknown"); return; }
+          transport = "peerjs";
           const token = ++attempt;
           clearTimeout(timer);
           safeClose(() => raw?.close());
           raw = undefined;
-          timer = setTimeout(() => finish("unknown"), 20000);
-          void this.signal.dial("glp-" + c.id.slice(4), PRESENCE_LABEL).then(connection => bind(connection, token)).catch(() => finish("unknown"));
+          timer = setTimeout(() => failed("unknown"), 6000);
+          try { bind(p.connect("glp-" + c.id.slice(4), {label:PRESENCE_LABEL,reliable:true}),token); }
+          catch { failed("unknown"); }
         };
-        this.probes.set(c.id, (state) => { if (!state) finish("unknown"); else if (!alternate) failed(state); });
-        if (!p?.open) { failed("unknown"); continue; }
-        timer = setTimeout(() => failed("unknown"), 6000);
-        try {
-          bind(p.connect("glp-" + c.id.slice(4), { label: PRESENCE_LABEL, reliable: true }), attempt);
-        } catch { failed("unknown"); }
+        const failed = (state: Presence) => {
+          if (done) return;
+          if (transport === "nostr") {
+            this.nostrProbeMissAt.set(c.id,Date.now());
+            startPeer();
+          } else finish(this.signal.enabled ? "unknown" : state);
+        };
+        this.probes.set(c.id, state => {
+          if (!state) finish("unknown");
+          else if (transport === "peerjs") failed(state);
+        });
+        const standbyReady = !!this.presencePeer?.open && !this.presencePeer.disconnected;
+        const recentMiss = Date.now() - (this.nostrProbeMissAt.get(c.id) ?? 0) < (document.hidden ? 45000 : 30000);
+        if (this.signal.enabled && this.signal.ready && (!standbyReady || !recentMiss)) {
+          const token = ++attempt;
+          timer = setTimeout(() => failed("unknown"), standbyReady ? 10000 : 20000);
+          void this.signal.dial("glp-" + c.id.slice(4), PRESENCE_LABEL)
+            .then(connection => bind(connection,token))
+            .catch(() => { if (!done && token===attempt) failed("unknown"); });
+        } else startPeer();
       }
       this.emit();
       if(!queue.length&&!this.probes.size&&this.presenceRefreshPending){

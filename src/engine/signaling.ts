@@ -21,18 +21,17 @@ export interface SignalConnection {
 }
 
 export class SignalingManager {
-  private alternate?: NostrTransport;
+  private primary?: NostrTransport;
   private loading?: Promise<NostrTransport | undefined>;
   private route?: string;
   private config?: RTCConfiguration;
   private generation = 0;
   private disposed = false;
   private usable = false;
-  private warmTimer?: ReturnType<typeof setTimeout>;
   private blocked = false;
   // Test-only modes never contact public services.
   readonly enabled = import.meta.env.MODE !== "simulation" && import.meta.env.MODE !== "integration";
-  readonly alternateOnly = import.meta.env.MODE === "nostr-integration";
+  readonly nostrOnly = import.meta.env.MODE === "nostr-integration";
   get ready() { return this.usable; }
   constructor(
     private incoming: (raw: SignalConnection) => void,
@@ -44,69 +43,61 @@ export class SignalingManager {
   configure(route: string, config: RTCConfiguration | undefined) {
     if (route === this.route && JSON.stringify(config) === JSON.stringify(this.config)) return;
     this.generation++;
-    clearTimeout(this.warmTimer);
-    this.warmTimer = undefined;
     this.blocked = false;
-    this.alternate?.dispose();
-    this.alternate = undefined;
+    this.primary?.dispose();
+    this.primary = undefined;
     this.loading = undefined;
     this.usable = false;
     this.route = route;
     this.config = config;
   }
-  // Let initial rendering and onboarding settle before warming the backup.
+  // Load separately from the startup UI, but register the primary immediately
+  // once onboarding finishes. PeerJS is kept reachable as a standby listener.
   warm() {
-    if (!this.enabled || this.disposed || this.blocked || this.alternate || this.loading || this.warmTimer) return;
-    if (this.alternateOnly) { void this.start(); return; }
-    this.warmTimer = setTimeout(() => { this.warmTimer = undefined; void this.start(); }, 1200);
+    if (!this.enabled || this.disposed || this.blocked || this.primary || this.loading) return;
+    void this.start();
   }
-  // An explicit connection attempt need not wait for idle warm-up.
   start(): Promise<NostrTransport | undefined> {
     if (!this.enabled || this.disposed || this.blocked || !this.route) return Promise.resolve(undefined);
-    clearTimeout(this.warmTimer);
-    this.warmTimer = undefined;
-    if (this.alternate) return Promise.resolve(this.alternate);
+    if (this.primary) return Promise.resolve(this.primary);
     if (this.loading) return this.loading;
     const generation = this.generation;
     const route = this.route;
     const config = this.config;
     this.loading = import("./nostr-transport").then(({ NostrTransport }) => {
       if (generation !== this.generation || this.disposed) return;
-      const alt = new NostrTransport(route, config, this.incoming, ready => {
+      const primary = new NostrTransport(route, config, this.incoming, ready => {
         if (generation !== this.generation || this.disposed) return;
         this.usable = ready;
         this.changed();
       });
-      this.alternate = alt;
-      return alt;
+      this.primary = primary;
+      return primary;
     }).catch(() => undefined).finally(() => {
       if (generation === this.generation) this.loading = undefined;
     });
     return this.loading;
   }
   async dial(route: string, label = DEFAULT_LABEL): Promise<SignalConnection> {
-    const alt = await this.start();
-    if (!alt) throw Error("Alternative signaling unavailable");
-    return alt.dial(route, label);
+    const primary = await this.start();
+    if (!primary) throw Error("Trystero signaling unavailable");
+    return primary.dial(route, label);
   }
-  // Never use a backup inbox to silently bypass a duplicate permanent ID.
+  // Neither inbox may silently bypass a duplicate permanent ID.
   blockIdentity() {
     this.blocked = true;
     this.generation++;
-    clearTimeout(this.warmTimer);
-    this.warmTimer = undefined;
-    this.alternate?.dispose();
-    this.alternate = undefined;
+    this.primary?.dispose();
+    this.primary = undefined;
     this.loading = undefined;
     this.usable = false;
   }
   retry() { this.blocked = false; this.warm(); }
   dispose() {
     this.disposed = true;
-    clearTimeout(this.warmTimer);
     this.generation++;
-    this.alternate?.dispose();
-    this.alternate = undefined;
+    this.primary?.dispose();
+    this.primary = undefined;
     this.usable = false;
   }
 }

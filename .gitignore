@@ -9,3 +9,5 @@ dist-simulation/
 
 dist-nostr-integration/
 dist-hybrid-integration/
+
+dist-hybrid-simulation/

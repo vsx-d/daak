@@ -17,7 +17,7 @@ npm run dev
 
 For a production build: `npm run build`, then serve `dist/` over localhost or HTTPS. Run `npm test` for protocol checks, and see `tests/browser_smoke.py` for browser integration (requires Playwright Chromium and a running server).
 
-See [UI discussion](docs/UI-DISCUSSION.md), [design system](DESIGN.md), and [engine milestone](docs/ENGINE.md) for scope and constraints. Both peers must be online; chat history is stored on-device (up to 400 recent text messages per conversation); history sharing requires explicit approval from the connected peer. Browser storage is not an encrypted vault, and clearing site data removes locally saved history and profiles. Public signaling and relay availability vary with network conditions.
+See [UI discussion](docs/UI-DISCUSSION.md), [design system](DESIGN.md), and [engine milestone](docs/ENGINE.md) for scope and constraints. Both peers must be online; chat history is stored on-device (up to 400 recent text messages per conversation); history sharing requires explicit approval from the connected peer. Browser storage is not an encrypted vault, and clearing site data removes locally saved history and profiles. Network discovery prefers Trystero/Nostr (0.27.0), with PeerJS as a compatibility fallback; messages travel over WebRTC. Public signaling and relay availability vary with network conditions.
 
 ## Contributors
 
