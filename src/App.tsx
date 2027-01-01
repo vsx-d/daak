@@ -1055,13 +1055,21 @@ function AddDialog({
 function SettingsDialog({ onClose }: { onClose: () => void }) {
   const theme = useApp((s) => s.theme),
     toggle = useApp((s) => s.toggleTheme);
-  const [notifications, setNotifications] = useState(() => {
-    try {
-      return localStorage.getItem("daak.notifications") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const notice=useApp(s=>s.snapshot.notifications);
+  const notifications=notice.enabled;
+  const [noticeBusy,setNoticeBusy]=useState(false);
+  const [noticeResult,setNoticeResult]=useState("");
+  useEffect(()=>{
+    const refresh=()=>engine.refreshNotifications();
+    refresh();
+    window.addEventListener("focus",refresh);
+    document.addEventListener("visibilitychange",refresh);
+    let status:PermissionStatus|undefined,disposed=false;
+    void navigator.permissions?.query({name:"notifications"}).then(p=>{
+      if(!disposed){status=p;p.addEventListener("change",refresh);}
+    }).catch(()=>{});
+    return()=>{disposed=true;window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);status?.removeEventListener("change",refresh);};
+  },[]);
   const [error, setError] = useState("");
   const [receipts,setReceipts]=useState(()=>localStorage.getItem("daak.readReceipts")!=="0");
   const [turn, setTurn] = useState(false);
@@ -1069,14 +1077,23 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [credential, setCredential] = useState("");
   const [region, setRegion] = useState("global");
   async function notificationChange() {
+    setNoticeBusy(true);setNoticeResult("");
     try {
       await engine.setNotifications(!notifications);
-      setNotifications(!notifications);
-      setError("");
     } catch (e) {
-      setError((e as Error).message);
-    }
+      setNoticeResult((e as Error).message);
+    }finally{setNoticeBusy(false);}
   }
+  async function testNotice(){
+    setNoticeBusy(true);setNoticeResult("");
+    try{await engine.testNotification();setNoticeResult("Test notification sent.");}
+    catch(e){setNoticeResult((e as Error).message);}
+    finally{setNoticeBusy(false);}
+  }
+  const noticeStatus=notice.permission==="unavailable"?"Unavailable in this browser":
+    notice.permission==="denied"?"Blocked in browser settings":
+    !notifications?"Off · enable calls and messages":
+    notice.permission==="granted"?"Allowed · only while Daak can run":"Browser permission required";
   return (
     <Modal title="Settings" onClose={onClose}>
       <div className="settings-group">
@@ -1091,11 +1108,12 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         <h3>Privacy & notifications</h3>
         <button
           className="setting-row"
+          disabled={noticeBusy}
           onClick={() => void notificationChange()}
         >
           <MessageCircle size={20} />
           <span>
-            Private notifications<small>Only while Daak can run</small>
+            Private notifications<small>{noticeStatus}</small>
           </span>
           <span
             role="switch"
@@ -1104,7 +1122,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             aria-label="Private notifications"
           />
         </button>
-        {notifications && <button className="setting-row" onClick={()=>void engine.testNotification().then(()=>setError("Test notification sent.")).catch(e=>setError(e.message))}><MessageCircle size={19}/><span>Test notification<small>Check this device’s notification settings</small></span><ChevronRight size={17}/></button>}
+        {notifications && <button className="setting-row" disabled={noticeBusy} onClick={()=>void testNotice()}><MessageCircle size={19}/><span>Test notification<small>Check this device’s notification settings</small></span><ChevronRight size={17}/></button>}
+        {(noticeResult||notice.error)&&<p className="notice-feedback" role="status">{noticeResult||notice.error}</p>}
+
         <button className="setting-row" onClick={()=>{try{engine.setReadReceipts(!receipts);setReceipts(!receipts);}catch{setError("Could not save preference.");}}}><MessageCircle size={20}/><span>Read receipts<small>Show Seen when you view a message</small></span><span role="switch" aria-label="Read receipts" aria-checked={receipts} className={`switch ${receipts?"on":""}`}/></button>
         <div className="setting-row">
           <LockKeyhole size={20} />
@@ -1640,20 +1660,39 @@ export function App() {
     else history.pushState({daakRoute:route,daakTrail:[...trail,previous]},"",location.pathname+location.search);
   },[routeKey]);
   useEffect(()=>{
-    const handler=(e:MessageEvent)=>{
-      if(e.data?.type!=="daak-notification")return;
-      const id=e.data.session;
+    const open=(id:unknown)=>{
       if(typeof id==="string"&&useApp.getState().snapshot.sessions.some(s=>s.id===id)){
         setDialog(null);useApp.getState().setView("chats");useApp.getState().select(id);
       }
     };
+    const handler=(e:MessageEvent)=>{if(e.data?.type==="daak-notification")open(e.data.session);};
+    const local=(e:Event)=>open((e as CustomEvent).detail?.session);
     navigator.serviceWorker?.addEventListener("message",handler);
-    return()=>navigator.serviceWorker?.removeEventListener("message",handler);
+    window.addEventListener("daak-notification-open",local);
+    return()=>{navigator.serviceWorker?.removeEventListener("message",handler);window.removeEventListener("daak-notification-open",local);};
   },[]);
+  // A notification tapped after a tab was closed can open its archived chat.
+  // The fragment contains only the local session ID, never a key or message.
+  useEffect(()=>{
+    if(!location.hash.startsWith("#chat=")||!snap.sessions.length)return;
+    let id:string;
+    try{id=decodeURIComponent(location.hash.slice(6));}catch{return;}
+    if(snap.sessions.some(s=>s.id===id)){
+      setDialog(null);useApp.getState().setView("chats");useApp.getState().select(id);
+      history.replaceState(history.state,"",location.pathname+location.search);
+    }
+  },[snap.sessions.length]);
+
 
   const session =
     snap.sessions.find((s) => s.id === selected) ??
     snap.sessions.find((s) => s.remoteId === selected);
+  useEffect(()=>{
+    const small=window.matchMedia("(max-width: 680px)");
+    const sync=()=>engine.setNotificationConversation(!dialog&&!removePending&&(!small.matches||mobileChat)&&session?.state==="connected"?session.id:undefined);
+    sync();small.addEventListener("change",sync);
+    return()=>{small.removeEventListener("change",sync);engine.setNotificationConversation();};
+  },[session?.id,session?.state,mobileChat,dialog,removePending]);
   const contact = snap.contacts.find(
     (c) => c.id === selected || c.id === session?.remoteId,
   );

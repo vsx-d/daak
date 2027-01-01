@@ -1,4 +1,5 @@
 import { VoiceCallController } from "./voice";
+import { NotificationCenter } from "../notifications";
 import { parseContactCard, signedContactLink } from "./contact-card";
 import { INLINE_MAX, rasterImage } from "./images";
 import {
@@ -157,8 +158,8 @@ export class DaakEngine {
   private voice = new VoiceCallController(
     (id,data)=>{const s=this.sessions.get(id);return !!s&&this.sendExtension(s,data);},
     ()=>this.options().config,
-    ()=>this.emit(),
-    id=>this.notify("Incoming voice call.",id),
+    ()=>{this.notifications.syncCall(this.voice.view);this.emit();},
+    id=>{const call=this.voice.view;if(call?.phase==="incoming")this.notifications.incomingCall(id,call.id);},
     (id,message)=>{
       const s=this.sessions.get(id);
       if(!s||s.view.messages.some(m=>m.id===message.id))return;
@@ -212,8 +213,7 @@ export class DaakEngine {
   private responders = new Set<() => void>();
   private presenceGeneration = 0;
   private presenceChecking = false;
-  private notificationEnabled = false;
-  private lastNotification = 0;
+  private notifications = new NotificationCenter(()=>this.emit());
   constructor() {
     try {
       const paused: unknown = JSON.parse(localStorage.getItem(AUTO_PAUSED) || "[]");
@@ -221,8 +221,6 @@ export class DaakEngine {
     } catch { /* ignore malformed pause data */ }
     try {
       this.readReceipts = localStorage.getItem("daak.readReceipts") !== "0";
-      this.notificationEnabled =
-        localStorage.getItem("daak.notifications") === "1";
     } catch {
       /* unavailable */
     }
@@ -237,6 +235,7 @@ export class DaakEngine {
   snapshot(): EngineSnapshot {
     return {
       call: this.voice.view,
+      notifications: this.notifications.state,
       identity: { ...this.identity },
       profile: { ...this.profile },
       storageError: this.storageError,
@@ -850,7 +849,7 @@ export class DaakEngine {
         if (!this.sessions.has(id)) return;
         s.view.files = v;
         this.emit();
-        if (v.state?.phase === "incoming") this.notify("Incoming file offer.");
+        if (v.state?.phase === "incoming") this.notifications.notify("file",id);
       },
       notify: (message) => {
         if (!this.sessions.has(id)) return;
@@ -1310,7 +1309,7 @@ export class DaakEngine {
       if (s.link === l && s.view.state === "incoming") this.lost(s, "Connection request expired.");
     }, 45000);
     s.view.state = "incoming";
-    this.notify(`${s.view.profileName || s.view.name} sent a connection request.`, s.view.id);
+    this.notifications.notify("request",s.view.id);
     this.emit();
   }
   private queue(s: Session, l: Link, d: unknown) {
@@ -1464,7 +1463,7 @@ export class DaakEngine {
         },
       ].slice(-400);
       this.persistHistory();
-      this.notify("New message.", s.view.id);
+      this.notifications.notify("message",s.view.id);
       this.emit();
     }
   }
@@ -2158,7 +2157,7 @@ export class DaakEngine {
         await saveImage(s.view.id,id,blob);
         if(!this.canInline(s,l)) {void removeImage(s.view.id,id);return;}
         s.view.messages=[...s.view.messages,{id,text:"Photo",at:Date.now(),direction:"in" as const,image:{size:p.size,mime:p.mime}}].slice(-400);
-        this.persistHistory(); this.sendExtension(s,{gl:"daak-photo-ok-v1",id}); this.notify("New photo.", s.view.id); this.emit();
+        this.persistHistory(); this.sendExtension(s,{gl:"daak-photo-ok-v1",id}); this.notifications.notify("photo",s.view.id); this.emit();
       } catch { s.view.error="Could not save incoming photo.";this.emit(); }
     }
   }
@@ -2318,7 +2317,7 @@ export class DaakEngine {
         ].slice(-400);
         s.view.typing = false;
         this.persistHistory();
-        this.notify("New message.", s.view.id);
+        this.notifications.notify("message",s.view.id);
       }
     } else if (d.gl === "daak-history-request-v1") {
       if (
@@ -2448,50 +2447,10 @@ export class DaakEngine {
       if (now - (s.lastStats ?? 0) >= 5000) { s.lastStats=now; void this.refreshRoute(s,l); }
     }
   }
-  async setNotifications(enabled: boolean) {
-    if (enabled) {
-      if (!("Notification" in window))
-        throw Error("Notifications unavailable. On iPhone or iPad, install Daak to the Home Screen first.");
-      if ((await Notification.requestPermission()) !== "granted")
-        throw Error("Allow Daak notifications in your browser and device settings.");
-    }
-    this.notificationEnabled = enabled;
-    localStorage.setItem("daak.notifications", enabled ? "1" : "0");
-  }
-  async testNotification() {
-    if (!this.notificationEnabled) throw Error("Enable private notifications first.");
-    await this.showNotification("Notifications are working.");
-  }
-  private async showNotification(body: string, session?: string) {
-    if (!("Notification" in window) || Notification.permission !== "granted")
-      throw Error("Notification permission is unavailable.");
-    const options: NotificationOptions = {
-      body, icon: import.meta.env.BASE_URL + "icon-192.png",
-      badge: import.meta.env.BASE_URL + "icon-192.png",
-      tag: session ? "daak-" + session : "daak-notification",
-      data: { session },
-    };
-    if ("serviceWorker" in navigator) {
-      const registration = await navigator.serviceWorker.getRegistration();
-      if (registration?.active) {
-        await registration.showNotification("Daak", options);
-        return;
-      }
-    }
-    // Desktop browsers can notify without an active service worker.
-    try {
-      const n = new Notification("Daak", options);
-      n.onclick = () => { window.focus(); n.close(); };
-    } catch {
-      throw Error("Notification service is not ready. Install or reload Daak and try again.");
-    }
-  }
-  private notify(body: string, session?: string) {
-    if (!this.notificationEnabled || (!document.hidden && document.hasFocus()) ||
-        Date.now() - this.lastNotification < 2000) return;
-    this.lastNotification = Date.now();
-    void this.showNotification(body, session).catch(() => { /* permission or OS unavailable */ });
-  }
+  setNotifications(enabled:boolean){return this.notifications.setEnabled(enabled);}
+  testNotification(){return this.notifications.test();}
+  refreshNotifications(){this.notifications.refresh();}
+  setNotificationConversation(id?:string){this.notifications.setVisibleSession(id);}
   private closePresence() {
     this.presenceGeneration++;
     this.lastPresenceAt=0;

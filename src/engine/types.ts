@@ -1,4 +1,5 @@
 import type { CallView } from "./voice";
+import type { NotificationState } from "../notifications";
 export type Mode = "temporary" | "permanent";
 export type ConnectionState =
   | "connecting"
@@ -86,6 +87,7 @@ export interface IdentityView {
 }
 export interface EngineSnapshot {
   call?: CallView;
+  notifications: NotificationState;
   identity: IdentityView;
   profile: { name: string; avatar?: string };
   storageError?: string;
