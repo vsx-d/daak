@@ -102,7 +102,14 @@ with sync_playwright() as p:
     connected(c); connected(b)
     b.locator('.chat-row').filter(has_text='A message before reconnect').click()
     expect(b.locator('.message-bubble').filter(has_text='A message before reconnect')).to_be_visible()
-    # Abrupt transport failure (not an intentional End session) retains chat and consent.
+    # Mode switching parks the permanent route without disconnecting its chat.
+    a.get_by_role('button',name='New connection',exact=True).first.click()
+    temporary=a.get_by_role('button',name='Temporary code',exact=True)
+    temporary.click()
+    expect(temporary).to_have_attribute('aria-pressed','true')
+    a.get_by_role('button',name='Close',exact=True).click()
+    connected(a); connected(b)
+    # Abrupt transport failure on the parked identity retains chat and consent.
     a.wait_for_timeout(800)
     old_label=a.evaluate("""() => {
         const channel=window.__testDataChannels.find(c => c.readyState==='open' && c.label.startsWith('dc_'));
@@ -119,6 +126,8 @@ with sync_playwright() as p:
     expect(b.locator('.message-bubble').filter(has_text='Same recovered conversation')).to_be_visible()
     # The recovered transport uses the v3.1 resume label, not the original channel.
     assert a.evaluate("(old) => window.__testDataChannels.some(c => c.readyState==='open' && c.label==='ghostlink-resume-v1' && c.label!==old)",old_label)
+    permanent(a)  # switching back also preserves the recovered chat
+    connected(a); connected(b)
     # Intentional end retains history; retry uses the same row with fresh consent.
     a.get_by_role('button',name='End session').click()
     expect(b.get_by_role('heading',name='Conversation ended')).to_be_visible()

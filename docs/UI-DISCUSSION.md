@@ -127,7 +127,7 @@ Keep the edge-to-edge chats-first layout and fused selection. Matte charcoal sur
 ## Motion and reachability refinement
 - Shared motion durations: 120 ms tactile response, 200 ms small state change, 300 ms navigation/modal entry, 850 ms first-run mascot-to-home transition. Use deceleration for arrivals, keep transforms small for everyday interactions, and disable spatial motion when requested through prefers-reduced-motion.
 - The plus action sits at the lower-right of the chat list area, just above the footer divider, independent of list scrolling, and retains its Chats/Contacts behavior. Restore the identity row first and the Online status below it inside the footer.
-- The QR shortcut beside My identity is a separate button. It opens the permanent card directly, using the browser-local key even when a temporary mode is selected. Sharing never changes mode or disconnects active sessions; the card offers permanent-mode activation explicitly when safe.
+- The QR shortcut beside My identity is a separate button. It opens the permanent card directly, using the browser-local key even when a temporary mode is selected. Sharing never changes mode or disconnects active sessions; the card offers permanent-mode activation explicitly, even with active chats. Existing chats keep their original identity; new requests use the selected mode.
 - Start chatting saves the profile first, expands the ghost mark from its actual visible location until it fills the viewport, then reveals the home screen. Returning users bypass this animation; reduced-motion users go directly home.
 
 - Suppress browser-native tap flashes on buttons and links; preserve custom tactile press feedback and visible keyboard focus.

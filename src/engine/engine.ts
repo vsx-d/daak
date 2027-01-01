@@ -78,6 +78,7 @@ type Link = {
   photoTimer?: ReturnType<typeof setTimeout>;
 
 };
+type SignalSlot = {route:string;signal:SignalingManager;peer?:Peer;timer?:ReturnType<typeof setTimeout>;attempts:number;idleSince?:number};
 type Session = {
   view: SessionView;
   link?: Link;
@@ -140,23 +141,60 @@ export class DaakEngine {
     status: "starting",
   };
   private privateIdentity?: Identity;
-  private peer?: Peer;
-  private signal = new SignalingManager(
-    raw => {
-      if (raw.label === PRESENCE_LABEL) this.respondPresence(raw, this.identity.mode === "permanent" ? this.privateIdentity : undefined);
-      else this.incoming(raw);
-    },
-    () => {
-      if (this.disposed) return;
-      if (!this.peer?.open || this.peer.disconnected) {
-        this.identity.status = this.signal.ready ? "online" : "offline";
-        this.identity.error = this.signal.ready ? undefined : "Network signaling unavailable.";
-        this.emit();
-      }
-      if (this.signal.ready) this.startPresence();
-    },
-    (id, available) => this.pairPresenceChanged(id, available),
-  );
+  // Active discovery is independent of established session identity.
+  // Inactive slots retain only existing sessions and authenticated recovery.
+  private slots = new Map<string, SignalSlot>();
+  private activeSlot = this.createSlot(codeRoute(this.identity.code));
+  private modeGeneration = 0;
+  private get peer() { return this.activeSlot.peer; }
+  private get signal() { return this.activeSlot.signal; }
+  private createSlot(route: string): SignalSlot {
+    const slot:SignalSlot = {
+      route, attempts:0,
+      signal:new SignalingManager(
+        raw => {
+          if(this.disposed || this.slots.get(route)!==slot){raw.close();return;}
+          if(raw.label===PRESENCE_LABEL) {
+            if(slot!==this.activeSlot){raw.close();return;}
+            this.respondPresence(raw,isPermanent(route)?this.privateIdentity:undefined);
+          } else this.incoming(raw,slot);
+        },
+        () => {
+          if(this.disposed || slot!==this.activeSlot)return;
+          if(!slot.peer?.open||slot.peer.disconnected){
+            this.identity.status=slot.signal.ready?"online":"offline";
+            this.identity.error=slot.signal.ready?undefined:"Network signaling unavailable.";
+            this.emit();
+          }
+          if(slot.signal.ready)this.startPresence();
+        },
+        (id,available)=>{if(slot===this.activeSlot)this.pairPresenceChanged(id,available);},
+      ),
+    };
+    this.slots.set(route,slot);
+    return slot;
+  }
+  private sessionMode(s:Session):Mode{return s.owner==="permanent"?"permanent":"temporary";}
+  private sessionRoute(s:Session):string|undefined{return s.owner==="permanent"?this.privateIdentity?.id:codeRoute(s.owner);}
+  private slotFor(s:Session){const route=this.sessionRoute(s);return route?this.slots.get(route):undefined;}
+  private slotInUse(slot:SignalSlot){return this.live().some(s=>this.sessionRoute(s)===slot.route);}
+  private closeSlotPeer(slot:SignalSlot){
+    clearTimeout(slot.timer);slot.timer=undefined;
+    const old=slot.peer;slot.peer=undefined;safeClose(()=>old?.destroy());
+  }
+  private destroySlot(slot:SignalSlot){
+    if(this.slots.get(slot.route)!==slot)return;
+    this.slots.delete(slot.route);this.closeSlotPeer(slot);slot.signal.dispose();
+  }
+  private pruneSlots(){
+    const now=Date.now();
+    for(const slot of this.slots.values()){
+      if(slot===this.activeSlot||this.slotInUse(slot)){slot.idleSince=undefined;continue;}
+      slot.idleSince??=now;
+      // Leave time for the existing bye packet and logical-room release.
+      if(now-slot.idleSince>2000)this.destroySlot(slot);
+    }
+  }
   private voice = new VoiceCallController(
     (id,data)=>{const s=this.sessions.get(id);return !!s&&this.sendExtension(s,data);},
     ()=>this.options().config,
@@ -195,8 +233,6 @@ export class DaakEngine {
   private presence: Record<string, Presence> = {};
   private listeners = new Set<(state: EngineSnapshot) => void>();
   private heartbeat?: ReturnType<typeof setInterval>;
-  private signalTimer?: ReturnType<typeof setTimeout>;
-  private signalAttempts = 0;
   private disposed = false;
   private started = false;
   private turn?: RTCIceServer[];
@@ -232,6 +268,7 @@ export class DaakEngine {
   async connectNearby(route:string){
     if(!LAN_MODE||!this.nearby.some(p=>p.route===route)||route===this.routeId())throw Error("Nearby device is no longer available.");
     if(isPermanent(route)!==(this.identity.mode==="permanent"))await this.setMode(isPermanent(route)?"permanent":"temporary");
+    if(route===this.routeId()||isPermanent(route)!==(this.identity.mode==="permanent"))throw Error("Identity changed. Select the contact again.");
     const existing=this.find(route);
     if(existing)return existing.view.id;
     const saved=this.contacts.find(c=>c.id===route);
@@ -408,8 +445,11 @@ export class DaakEngine {
   private online = () => {
     if ((!LAN_MODE && navigator.onLine === false)) return;
     if((this.peer?.open&&!this.peer.disconnected)||this.signal.ready){this.identity.status="online";this.identity.error=undefined;this.emit();}
-    if (this.profile.name) this.signal.warm();
-    if ((!this.peer?.open || this.peer.disconnected) && !this.signal.nostrOnly) this.scheduleSignal(true);
+    for(const slot of this.slots.values()){
+      if(slot!==this.activeSlot&&!this.slotInUse(slot))continue;
+      if(this.profile.name)slot.signal.warm();
+      if((!slot.peer?.open||slot.peer.disconnected)&&!slot.signal.nostrOnly)this.scheduleSignal(true,slot);
+    }
     this.refreshPresence(true);
     this.wakeRecoveries();
   };
@@ -457,33 +497,31 @@ export class DaakEngine {
     );
   }
   async setMode(mode: Mode) {
+    const generation=++this.modeGeneration;
     if (mode === this.identity.mode) {
       if(mode === "temporary") try { localStorage.setItem("daak.temporaryExplicit", "true"); } catch { /* unavailable */ }
       return;
     }
-    if (this.live().length)
-      throw Error("End active sessions before changing your identity mode.");
     if (mode === "permanent") {
-      this.privateIdentity = await identityProtocol.identity();
-      if (this.disposed || this.identity.mode === mode) return;
-      if (this.live().length)
-        throw Error("End active sessions before changing your identity mode.");
-    } else this.identity.code = newCode();
+      const identity=this.privateIdentity??await identityProtocol.identity();
+      if(this.disposed||generation!==this.modeGeneration)return;
+      this.privateIdentity=identity;
+    } else {
+      // Never rotate a temporary identity which still owns a live chat.
+      const parked=[...this.slots.values()].find(slot=>slot.route.startsWith("vchat-")&&this.slotInUse(slot));
+      this.identity.code=parked?routeName(parked.route):newCode();
+    }
     this.identity = {
-      ...this.identity,
-      mode,
+      ...this.identity, mode,
       pub: mode === "permanent" ? this.privateIdentity?.pub : undefined,
       id: mode === "permanent" ? this.privateIdentity?.id : undefined,
-      status: "starting",
-      error: undefined,
+      status: "starting", error: undefined,
     };
     try {
       localStorage.setItem("daak.mode", mode);
-      if(mode === "temporary") localStorage.setItem("daak.temporaryExplicit", "true");
+      if(mode==="temporary") localStorage.setItem("daak.temporaryExplicit","true");
       else localStorage.removeItem("daak.temporaryExplicit");
-    } catch {
-      /* unavailable */
-    }
+    } catch { /* unavailable */ }
     this.boot();
   }
   setTurn(username: string, credential: string, region = "global") {
@@ -505,7 +543,7 @@ export class DaakEngine {
     this.lastPresenceAt=0;
     this.autoAttempt.clear();
     this.lanLast=0;this.refreshNearby();
-    if (this.profile.name) this.signal.retry();
+    if(this.profile.name)for(const slot of this.slots.values())if(slot===this.activeSlot||this.slotInUse(slot))slot.signal.retry();
     if(this.presencePeer?.disconnected&&!this.presencePeer.destroyed)try{this.presencePeer.reconnect();}catch{/* retry on main reopen */}
     this.refreshPresence(true);
     this.wakeRecoveries();
@@ -513,161 +551,114 @@ export class DaakEngine {
     this.scheduleSignal(true);
   }
   private boot() {
-    if (this.disposed) return;
-    clearTimeout(this.signalTimer);
-    this.signalTimer = undefined;
-    const old = this.peer;
-    this.peer = undefined;
-    safeClose(() => old?.destroy());
+    if(this.disposed)return;
+    const route=this.routeId();if(!route)return;
+    const previous=this.activeSlot;
+    if(previous.route!==route){
+      this.activeSlot=this.slots.get(route)??this.createSlot(route);
+      // Park the previous transport and its live links. New inbound requests
+      // will be rejected on it; only existing session recovery is allowed.
+      previous.signal.setPairs([]);
+      previous.idleSince=this.slotInUse(previous)?undefined:Date.now();
+    } else if(!this.slotInUse(previous)) {
+      this.closeSlotPeer(previous);
+    }
+    const slot=this.activeSlot;
+    slot.idleSince=undefined;
     this.closePresence();
-    this.identity.status = "starting";
-    this.identity.error = undefined;
-    this.emit();
-    const route = this.routeId();
-    if (!route) return;
-    this.signal.configure(route, this.options().config);
-    this.lanLast=0;this.refreshNearby();
-    this.syncPairs();
-    if (this.profile.name) this.signal.warm();
-    if (this.signal.ready) {
-      this.identity.status = "online";
-      this.emit();
-    }
-    this.startPresence();
-    if (!this.signal.nostrOnly) this.startStandby(route);
+    this.identity.status="starting";this.identity.error=undefined;
+    slot.signal.configure(route,this.options().config);
+    this.lanLast=0;this.refreshNearby();this.syncPairs();
+    if(this.profile.name)slot.signal.warm();
+    if(slot.signal.ready||(slot.peer?.open&&!slot.peer.disconnected))this.identity.status="online";
+    this.emit();this.startPresence();
+    if(!slot.signal.nostrOnly && (!slot.peer||slot.peer.destroyed))this.startStandby(slot);
+    else if(slot.peer&&!slot.peer.open&&!slot.timer)this.scheduleSignal(true,slot);
+    // Re-advertise authenticated mutual-save eligibility for live permanent
+    // chats without rewriting their identity or closing their channels.
+    for(const s of this.live())if(s.view.state==="connected")this.sendCapabilities(s);
+    this.pruneSlots();
   }
-  private startStandby(route: string) {
-    if (this.disposed || this.signal.nostrOnly || this.routeId() !== route) return;
-    if (this.profile.name) this.signal.warm();
-    clearTimeout(this.signalTimer);
-    this.signalTimer = undefined;
-    const old = this.peer;
-    this.peer = undefined;
-    safeClose(() => old?.destroy());
-    try {
-      const p = this.signal.createPeer(route, this.options());
-      this.peer = p;
-      this.signalTimer = setTimeout(() => {
-        if (this.peer === p && !p.open) {
-          this.identity.status = this.signal.ready ? "online" : "offline";
-          this.identity.error = this.signal.ready ? undefined :
-            "Signaling unavailable. Same-browser temporary pairing may still work.";
-          this.emit();
-          this.scheduleSignal();
+  private slotStatus(slot:SignalSlot,error?:string){
+    if(slot!==this.activeSlot||this.disposed)return;
+    const ready=slot.signal.ready||!!slot.peer?.open&&!slot.peer.disconnected;
+    this.identity.status=ready?"online":"offline";
+    this.identity.error=ready?undefined:error;
+    this.emit();this.startPresence();
+  }
+  private startStandby(slot:SignalSlot){
+    if(this.disposed || slot.signal.nostrOnly || this.slots.get(slot.route)!==slot ||
+        (slot!==this.activeSlot&&!this.slotInUse(slot)))return;
+    if(this.profile.name)slot.signal.warm();
+    this.closeSlotPeer(slot);
+    const route=slot.route;
+    try{
+      const p=slot.signal.createPeer(route,this.options());
+      slot.peer=p;
+      slot.timer=setTimeout(()=>{
+        if(slot.peer===p&&!p.open){
+          this.slotStatus(slot,"Signaling unavailable. Same-browser temporary pairing may still work.");
+          this.scheduleSignal(false,slot);
         }
-      }, 8500);
-      p.on("open", () => {
-        if (this.peer !== p) return;
-        clearTimeout(this.signalTimer);
-        this.signalTimer = undefined;
-        this.signalAttempts = 0;
-        this.identity.status = "online";
-        this.identity.error = undefined;
-        this.emit();
-        this.startPresence();
+      },8500);
+      p.on("open",()=>{
+        if(slot.peer!==p)return;
+        clearTimeout(slot.timer);slot.timer=undefined;slot.attempts=0;
+        this.slotStatus(slot);
       });
-      p.on("connection", (raw) => {
-        if (this.peer !== p) {
-          raw.close();
-          return;
-        }
-        this.incoming(raw);
+      p.on("connection",raw=>{
+        if(slot.peer!==p||this.slots.get(route)!==slot){raw.close();return;}
+        this.incoming(raw,slot);
       });
-      p.on("disconnected", () => {
-        if (this.peer === p) {
-          this.identity.status = this.signal.ready ? "online" : "offline";
-          this.emit();
-          // A standby outage must not interrupt primary Nostr probes or chats.
-          this.startPresence();
-          this.scheduleSignal();
-        }
-      });
-      p.on("close", () => {
-        if (this.peer === p) {
-          this.identity.status = this.signal.ready ? "online" : "offline";
-          // A standby outage must not interrupt primary Nostr probes or chats.
-          this.startPresence();
-          this.emit();
-          this.scheduleSignal();
-        }
-      });
-      p.on("error", (e) => {
-        if (this.peer !== p) return;
-        const error = e as { type?: string; message: string; peer?: string };
-        if (error.type === "unavailable-id") {
-          if (this.identity.mode === "temporary" && !this.live().length) {
-            this.identity.code = newCode();
-            this.boot();
-          } else {
-            this.signal.blockIdentity();
-            clearTimeout(this.signalTimer);
-            this.signalTimer = undefined;
-            this.identity.status = "offline";
-            this.identity.error =
-              "Identity already online or unavailable. Close the other tab, then retry.";
-            this.emit();
+      const interrupted=()=>{
+        if(slot.peer!==p)return;
+        this.slotStatus(slot,"Network signaling unavailable.");
+        this.scheduleSignal(false,slot);
+      };
+      p.on("disconnected",interrupted);p.on("close",interrupted);
+      p.on("error",e=>{
+        if(slot.peer!==p)return;
+        const error=e as {type?:string;message:string;peer?:string};
+        if(error.type==="unavailable-id"){
+          if(slot===this.activeSlot&&!isPermanent(route)&&!this.slotInUse(slot)){
+            this.identity.code=newCode();this.boot();
+          }else{
+            // Preserve the original duplicate-ID protection.
+            slot.signal.blockIdentity();
+            clearTimeout(slot.timer);slot.timer=undefined;
+            this.slotStatus(slot,"Identity already online or unavailable. Close the other tab, then retry.");
           }
           return;
         }
-        if (error.type === "peer-unavailable") {
-          const target =
-            error.peer ||
-            error.message.match(/(?:gl2-[a-f0-9]{64}|vchat-[a-z]+\d{4})/)?.[0];
-          for (const s of this.live())
-            if (s.view.remoteId === target && !s.link?.open && s.link?.transport === "peerjs")
-              this.transportFailed(s, "Contact unavailable. Try again.");
+        if(error.type==="peer-unavailable"){
+          const target=error.peer||error.message.match(/(?:gl2-[a-f0-9]{64}|vchat-[a-z]+\d{4})/)?.[0];
+          for(const s of this.live())
+            if(this.slotFor(s)===slot&&s.view.remoteId===target&&!s.link?.open&&s.link?.transport==="peerjs")
+              this.transportFailed(s,"Contact unavailable. Try again.");
           return;
         }
-        if (!p.open) {
-          this.identity.status = this.signal.ready ? "online" : "offline";
-          this.identity.error = this.signal.ready ? undefined : "Network signaling unavailable.";
-          this.emit();
-          this.scheduleSignal();
-        }
+        if(!p.open){this.slotStatus(slot,"Network signaling unavailable.");this.scheduleSignal(false,slot);}
       });
-    } catch {
-      this.identity.status = this.signal.ready ? "online" : "offline";
-      this.identity.error = this.signal.ready ? undefined : "Unable to start signaling.";
-      this.emit();
-      this.scheduleSignal();
-    }
+    }catch{this.slotStatus(slot,"Unable to start signaling.");this.scheduleSignal(false,slot);}
   }
-  private scheduleSignal(immediate = false) {
-    if (this.disposed || this.signal.nostrOnly) return;
-    if (this.signalTimer && !immediate) {
-      clearTimeout(this.signalTimer);
-    }
-    clearTimeout(this.signalTimer);
-    this.signalTimer = setTimeout(
-      () => {
-        this.signalTimer = undefined;
-        if (this.disposed || (this.peer?.open && !this.peer.disconnected))
-          return;
-        try {
-          if (this.peer?.disconnected && !this.peer.destroyed) {
-            this.peer.reconnect();
-            this.scheduleSignal();
-            return;
-          }
-        } catch {
-          /* retry */
+  private scheduleSignal(immediate=false,slot=this.activeSlot){
+    if(this.disposed||slot.signal.nostrOnly||this.slots.get(slot.route)!==slot||
+        (slot!==this.activeSlot&&!this.slotInUse(slot)))return;
+    clearTimeout(slot.timer);
+    slot.timer=setTimeout(()=>{
+      slot.timer=undefined;
+      if(this.disposed||(slot.peer?.open&&!slot.peer.disconnected)||
+         (slot!==this.activeSlot&&!this.slotInUse(slot)))return;
+      try{
+        if(slot.peer?.disconnected&&!slot.peer.destroyed){
+          slot.peer.reconnect();this.scheduleSignal(false,slot);return;
         }
-        if (
-          this.live().some(
-            (s) =>
-              s.link && s.link.transport === "peerjs" && s.view.state === "connected",
-          )
-        ) {
-          this.scheduleSignal();
-          return;
-        }
-        const route = this.routeId();
-        if (route) this.startStandby(route);
-      },
-      immediate
-        ? 0
-        : Math.min(1500 * 2 ** Math.min(this.signalAttempts++, 5), 30000),
-    );
+      }catch{/* retry */}
+      if(this.live().some(s=>this.slotFor(s)===slot&&s.link?.transport==="peerjs"&&s.view.state==="connected")){
+        this.scheduleSignal(false,slot);return;
+      }
+      this.startStandby(slot);
+    },immediate?0:Math.min(1500*2**Math.min(slot.attempts++,5),30000));
   }
   private persistContacts(next: Contact[]) {
     localStorage.setItem(CONTACTS, JSON.stringify(next));
@@ -678,7 +669,7 @@ export class DaakEngine {
     for (const s of this.live()) {
       if (s.view.state === "connected") this.sendCapabilities(s);
       else if (s.link?.verified && !s.automatic && !s.link.resuming) {
-        try { s.link.owner.send({gl:"daak-trust-v1",eligible:this.canTrust(s.view.remoteId,s.link.remoteHello?.pub)}); } catch { /* disconnected */ }
+        try { s.link.owner.send({gl:"daak-trust-v1",eligible:this.canTrust(s.view.remoteId,s.link.remoteHello?.pub,this.sessionMode(s))}); } catch { /* disconnected */ }
         if (s.view.state === "incoming") this.acceptMutual(s, s.link);
       }
     }
@@ -736,22 +727,22 @@ export class DaakEngine {
       this.emit();
     }
   }
-  private canTrust(id: string, pub?: string) {
-    return this.identity.mode === "permanent" && !!this.profile.name &&
+  private canTrust(id: string, pub?: string, mode=this.identity.mode) {
+    return mode === "permanent" && !!this.profile.name &&
       this.contacts.some(c => c.id === id && (!pub || c.pub === pub) && c.autoConnect !== false);
   }
-  private canAuto(id: string) {
-    return !this.autoPaused.has(id) && this.canTrust(id);
+  private canAuto(id: string,mode=this.identity.mode) {
+    return !this.autoPaused.has(id) && this.canTrust(id,undefined,mode);
   }
   private acceptMutual(s: Session, l: Link) {
     if (!s.view.incoming || !l.verified || !l.remoteAutoEligible ||
-        !this.canTrust(s.view.remoteId, l.remoteHello?.pub)) return false;
+        !this.canTrust(s.view.remoteId, l.remoteHello?.pub,this.sessionMode(s))) return false;
     s.view.state = "incoming";
     this.accept(s.view.id);
     return true;
   }
   private permitsAutomatic(s: Session) {
-    return s.autoOpen ? this.canTrust(s.view.remoteId,s.expectedPub) : this.canAuto(s.view.remoteId);
+    return s.autoOpen ? this.canTrust(s.view.remoteId,s.expectedPub,this.sessionMode(s)) : this.canAuto(s.view.remoteId,this.sessionMode(s));
   }
   private persistAutoPause() {
     try { localStorage.setItem(AUTO_PAUSED, JSON.stringify([...this.autoPaused].filter(isPermanent).slice(-400))); } catch { /* browser storage unavailable */ }
@@ -769,10 +760,7 @@ export class DaakEngine {
     if(!c||this.find(id)||this.openingTrusted.has(id)||this.openIntents.has(id)||!this.profile.name)return;
     this.openingTrusted.add(id);
     try {
-      if(this.identity.mode!=="permanent"){
-        if(this.live().length)return;
-        await this.setMode("permanent");
-      }
+      if(this.identity.mode!=="permanent")await this.setMode("permanent");
       if(this.disposed||this.find(id)||!this.canTrust(id,c.pub)||this.live().length>=MAX_SESSIONS)return;
       // Opening a row grants permission to try, not evidence that the peer is online.
       // Retain the intent until a fresh mutual presence proof or explicit cancellation.
@@ -902,8 +890,10 @@ export class DaakEngine {
         throw Error("Enter a modern code: a word and four digits.");
     } else {
       if (this.identity.mode !== "permanent") await this.setMode("permanent");
+      if(this.identity.mode!=="permanent")throw Error("Identity changed. Select the contact again.");
       if ((await identityProtocol.idFor(target.pub)) !== route)
         throw Error("Invalid contact.");
+      if(this.identity.mode!=="permanent")throw Error("Identity changed. Select the contact again.");
     }
     if (route === this.routeId())
       throw Error("You cannot connect to yourself.");
@@ -925,13 +915,13 @@ export class DaakEngine {
     s.nostrPending = false;
     const local = resuming
       ? s.recovery?.local
-      : this.identity.mode === "temporary";
+      : this.sessionMode(s) === "temporary";
     if (local && this.bus) {
       const seek = randomHex();
       s.localSeek = seek;
       this.bus.postMessage({
         to: routeName(s.view.remoteId),
-        from: this.identity.code,
+        from: s.owner,
         id: seek,
         kind: resuming ? "resume-find" : "find",
       });
@@ -951,19 +941,21 @@ export class DaakEngine {
   }
   private dialNetwork(s: Session, resuming: boolean) {
     if (!this.sessions.has(s.view.id) || !LIVE.has(s.view.state) || s.link || s.nostrPending) return;
-    if (this.signal.enabled) this.dialNostr(s, resuming);
+    const slot=this.slotFor(s);if(!slot){this.lost(s,"Original identity unavailable.");return;}
+    if (slot.signal.enabled) this.dialNostr(s, resuming);
     else this.dialPeer(s, resuming);
   }
   private dialPeer(
     s: Session,
     resuming: boolean,
     deadline = Math.min(
-      Date.now() + (this.signal.enabled ? 5000 : 10000),
+      Date.now() + (this.slotFor(s)?.signal.enabled ? 5000 : 10000),
       resuming ? (s.recovery?.until ?? Infinity) : Infinity,
     ),
   ) {
     if (!this.sessions.has(s.view.id) || !LIVE.has(s.view.state) || s.link || s.nostrPending) return;
-    if (!this.peer?.open || this.peer.disconnected) {
+    const peer=this.slotFor(s)?.peer;
+    if (!peer?.open || peer.disconnected) {
       if (Date.now() >= deadline) {
         this.lost(s, "Signaling unavailable. Check both networks and retry.");
         return;
@@ -977,7 +969,7 @@ export class DaakEngine {
       return;
     }
     try {
-      this.attachRemote(s, this.peer.connect(s.view.remoteId, {
+      this.attachRemote(s, peer.connect(s.view.remoteId, {
         reliable: true,
         ...(resuming ? { label: RESUME_LABEL } : s.automatic ? { label: s.autoOpen ? AUTO_OPEN_LABEL : AUTO_LABEL } : {}),
       }), resuming);
@@ -988,7 +980,8 @@ export class DaakEngine {
   private transportFailed(s: Session, why: string) {
     // Only pre-open transport failures qualify for switching signaling.
     // Consent, verification and recovery proofs are never bypassed.
-    if (!s.view.incoming && this.signal.enabled && !this.signal.nostrOnly &&
+    const signal=this.slotFor(s)?.signal;
+    if (!s.view.incoming && signal?.enabled && !signal.nostrOnly &&
         !s.fallbackTried && !s.nostrPending && s.link?.transport === "nostr" &&
         !s.link.open && !s.recovery?.local && LIVE.has(s.view.state)) {
       this.dialFallback(s, !!s.recovery);
@@ -997,7 +990,7 @@ export class DaakEngine {
     this.lost(s, why);
   }
   private dialFallback(s: Session, resuming: boolean) {
-    if (this.signal.nostrOnly || s.fallbackTried) {
+    if (!this.slotFor(s)||this.slotFor(s)!.signal.nostrOnly || s.fallbackTried) {
       this.lost(s, "Trystero discovery unavailable. Try again.");
       return;
     }
@@ -1008,19 +1001,20 @@ export class DaakEngine {
     this.dialPeer(s, resuming);
   }
   private dialNostr(s: Session, resuming: boolean) {
+    const slot=this.slotFor(s);if(!slot){this.lost(s,"Original identity unavailable.");return;}
     this.detach(s);
     s.nostrPending = true;
     const generation = ++s.generation;
     const current = () => s.generation === generation && s.nostrPending &&
       LIVE.has(s.view.state) && this.sessions.get(s.view.id) === s;
-    const timeout = this.signal.nostrOnly || !this.peer?.open ? 18000 : 12000;
+    const timeout = slot.signal.nostrOnly || !slot.peer?.open ? 18000 : 12000;
     const deadline = Math.min(Date.now() + timeout, resuming ? s.recovery?.until ?? Infinity : Infinity);
     s.view.error = "Discovering via Trystero…";
     this.emit();
     // Bound module loading as well as rendezvous. A late result is closed.
     s.timer = setTimeout(() => { if (current()) this.dialFallback(s, resuming); }, Math.max(0,deadline-Date.now()));
     const label = resuming ? RESUME_LABEL : s.automatic ? (s.autoOpen ? AUTO_OPEN_LABEL : AUTO_LABEL) : undefined;
-    void this.signal.dial(s.view.remoteId, label).then(raw => {
+    void slot.signal.dial(s.view.remoteId, label).then(raw => {
       if (!current()) { raw.close(); return; }
       s.nostrPending = false;
       this.attachRemote(s, raw, resuming, deadline);
@@ -1028,17 +1022,20 @@ export class DaakEngine {
       if (current()) this.dialFallback(s, resuming);
     });
   }
-  private incoming(raw: SignalConnection) {
-    if (raw.label === RESUME_PRESENCE_LABEL) { this.respondRecoveryPresence(raw); return; }
+  private incoming(raw: SignalConnection,slot:SignalSlot) {
+    // The old inbox is retained for recovery, not for fresh contact requests.
+    if(slot!==this.activeSlot && raw.label!==RESUME_LABEL && raw.label!==RESUME_PRESENCE_LABEL){raw.close();return;}
+    if (raw.label === RESUME_PRESENCE_LABEL) { this.respondRecoveryPresence(raw,slot); return; }
     const route = raw.peer;
     const valid =
-      this.identity.mode === "permanent"
+      isPermanent(slot.route)
         ? isPermanent(route)
         : route.startsWith("vchat-") && validCode(routeName(route));
     const retry = raw.label === RESUME_LABEL;
     const autoOpen = raw.label === AUTO_OPEN_LABEL;
     const automatic = raw.label === AUTO_LABEL || autoOpen;
     let existing = this.find(route);
+    if(existing&&this.slotFor(existing)!==slot){raw.close();return;}
     const autoAllowed = automatic && !!this.privateIdentity &&
       (autoOpen ? this.canTrust(route) : this.canAuto(route) && route < this.privateIdentity.id);
     // If both peers dial simultaneously, retain the lower-ID caller's link.
@@ -1057,7 +1054,7 @@ export class DaakEngine {
     if (
       (automatic && !autoAllowed) ||
       !valid ||
-      route === this.routeId() ||
+      route === slot.route ||
       (retry && (!existing || !this.canResume(existing, false))) ||
       (!retry && existing) ||
       (!retry && this.live().length >= MAX_SESSIONS)
@@ -1083,7 +1080,7 @@ export class DaakEngine {
     );
   }
   private receiveLocal(data: unknown) {
-    if (this.identity.mode !== "temporary" || !data || typeof data !== "object")
+    if (!data || typeof data !== "object")
       return;
     const m = data as {
       to?: string;
@@ -1092,17 +1089,20 @@ export class DaakEngine {
       kind?: string;
     };
     if (
-      m.to !== this.identity.code ||
+      !m.to || !validCode(m.to) ||
       !m.from ||
       !validCode(m.from) ||
-      m.from === this.identity.code ||
+      m.from === m.to ||
       typeof m.id !== "string" ||
       m.id.length > 128 ||
       !/^[-a-f0-9]+$/i.test(m.id)
     )
       return;
+    const slot=this.slots.get(codeRoute(m.to));if(!slot)return;
     const route = codeRoute(m.from);
     const existing = this.find(route);
+    if(existing&&this.slotFor(existing)!==slot)return;
+    if(slot!==this.activeSlot&&(!existing||m.kind==="find"))return;
     if (m.kind === "find" || m.kind === "resume-find") {
       const retry = m.kind === "resume-find";
       if (
@@ -1111,7 +1111,7 @@ export class DaakEngine {
       ) {
         this.bus?.postMessage({
           to: m.from,
-          from: this.identity.code,
+          from: m.to,
           id: m.id,
           kind: "busy",
         });
@@ -1121,7 +1121,7 @@ export class DaakEngine {
       this.attachLocal(s, m.id, retry);
       this.bus?.postMessage({
         to: m.from,
-        from: this.identity.code,
+        from: m.to,
         id: m.id,
         kind: "found",
       });
@@ -1143,7 +1143,7 @@ export class DaakEngine {
       this.attachLocal(existing, m.id, !!existing.recovery);
       this.bus?.postMessage({
         to: m.from,
-        from: this.identity.code,
+        from: m.to,
         id: m.id,
         kind: "daak-local-ready",
       });
@@ -1204,7 +1204,7 @@ export class DaakEngine {
       resuming,
     );
     link.transport = raw.transport ?? "peerjs";
-    if (link.transport === "peerjs" && this.signal.enabled && !s.view.incoming) {
+    if (link.transport === "peerjs" && this.slotFor(s)?.signal.enabled && !s.view.incoming) {
       clearTimeout(s.timer);
       s.timer = setTimeout(() => { if (s.link === link && !link.open) this.transportFailed(s, "PeerJS connection timed out."); }, 8000);
     } else if (link.transport === "nostr") {
@@ -1278,7 +1278,7 @@ export class DaakEngine {
       s.view.state = l.resuming ? "reconnecting" : "verifying";
       l.hello = identityProtocol.hello(this.privateIdentity);
       try {
-        l.owner.send({ ...l.hello, autoEligible: this.canTrust(s.view.remoteId, s.expectedPub) });
+        l.owner.send({ ...l.hello, autoEligible: this.canTrust(s.view.remoteId, s.expectedPub,this.sessionMode(s)) });
       } catch {
         this.lost(s, "Identity handshake failed.");
       }
@@ -1745,16 +1745,16 @@ export class DaakEngine {
           !s.recoveryProbe && !s.localSeek && !s.nostrPending) {
         clearTimeout(s.retry);
         if (s.recovery.local) this.dial(s,true);
-        else if (navigator.onLine !== false) this.probeRecovery(s,s.recovery);
+        else if (LAN_MODE || navigator.onLine !== false) this.probeRecovery(s,s.recovery);
         else this.scheduleRecovery(s);
       }
     }
   }
   // A short-lived control link proves possession of the existing session key.
   // No chat, file or profile traffic is accepted on this channel.
-  private respondRecoveryPresence(raw: SignalConnection) {
+  private respondRecoveryPresence(raw: SignalConnection,slot:SignalSlot) {
     const s = this.find(raw.peer);
-    if (!s || !this.canResume(s,false) || this.responders.size >= 6) {
+    if (!s || this.slotFor(s)!==slot || !this.canResume(s,false) || this.responders.size >= 6) {
       safeClose(() => raw.close());
       return;
     }
@@ -1790,6 +1790,7 @@ export class DaakEngine {
   private probeRecovery(s: Session, r: NonNullable<Session["recovery"]>) {
     if (s.recoveryProbe || s.view.incoming || s.link || s.recovery !== r) return;
     if (Date.now() >= r.until || (!LAN_MODE && navigator.onLine === false)) { this.scheduleRecovery(s); return; }
+    const slot=this.slotFor(s);if(!slot){this.scheduleRecovery(s);return;}
     let raw: SignalConnection | undefined;
     let done = false, token = 0;
     let timer: ReturnType<typeof setTimeout>;
@@ -1860,18 +1861,18 @@ export class DaakEngine {
       clearTimeout(timer);
       safeClose(() => raw?.close());
       raw = undefined;
-      const p = this.peer;
-      if (!current() || !p?.open || p.disconnected || this.signal.nostrOnly) { finish(false); return; }
+      const p = slot.peer;
+      if (!current() || !p?.open || p.disconnected || slot.signal.nostrOnly) { finish(false); return; }
       timer = setTimeout(() => finish(false),Math.min(6000,Math.max(0,r.until-Date.now())));
       try { bind(p.connect(s.view.remoteId,{label:RESUME_PRESENCE_LABEL,reliable:true}),attempt,true); }
       catch { finish(false); }
     };
     s.recoveryProbe = cancel;
-    if (this.signal.ready || this.signal.pairAvailable(s.view.remoteId)) {
+    if (slot.signal.ready || slot.signal.pairAvailable(s.view.remoteId)) {
       const attempt = ++token;
-      const standby = !!this.peer?.open && !this.peer.disconnected;
+      const standby = !!slot.peer?.open && !slot.peer.disconnected;
       timer = setTimeout(startPeer,Math.min(standby ? 10000 : 18000,Math.max(0,r.until-Date.now())));
-      void this.signal.dial(s.view.remoteId,RESUME_PRESENCE_LABEL).then(connection => bind(connection,attempt,false))
+      void slot.signal.dial(s.view.remoteId,RESUME_PRESENCE_LABEL).then(connection => bind(connection,attempt,false))
         .catch(() => { if (!done && token === attempt) startPeer(); });
     } else startPeer();
   }
@@ -2087,7 +2088,7 @@ export class DaakEngine {
   }
   private negotiatePair(s: Session, l: Link) {
     const own = this.privateIdentity?.id, id = s.view.remoteId;
-    if (!own || own >= id || !this.signal.enabled || !l.verified || !l.remotePair ||
+    if (this.slotFor(s)!==this.activeSlot || !own || own >= id || !this.signal.enabled || !l.verified || !l.remotePair ||
         !l.remoteSaved || !l.remotePairAuto || !this.saved(s,l) ||
         !this.canTrust(id,l.remoteHello?.pub) || s.view.state !== "connected") return;
     let p = this.pairs.get(id);
@@ -2116,7 +2117,7 @@ export class DaakEngine {
     const l=s.link;
     if(l) {
       this.sendExtension(s,{gl:"daak-cap-v2",saved:this.saved(s,l),inline:true,gif:true,
-        rendezvous:this.signal.enabled,voice:VoiceCallController.supported(),automatic:l.verified && this.canTrust(s.view.remoteId,l.remoteHello?.pub)});
+        rendezvous:this.slotFor(s)?.signal.enabled===true,voice:VoiceCallController.supported(),automatic:l.verified && this.canTrust(s.view.remoteId,l.remoteHello?.pub,this.sessionMode(s))});
       this.negotiatePair(s,l);
     }
   }
@@ -2281,7 +2282,7 @@ export class DaakEngine {
     if (d.gl === "daak-pair-offer-v1" || d.gl === "daak-pair-ack-v1") {
       const own=this.privateIdentity?.id, id=s.view.remoteId;
       if (!own || !l.verified || !l.remotePair || !l.remotePairAuto || !this.saved(s,l) ||
-          !this.canTrust(id,l.remoteHello?.pub) || !isSecret(d.secret)) return true;
+          !this.canTrust(id,l.remoteHello?.pub,this.sessionMode(s)) || !isSecret(d.secret)) return true;
       if (d.gl === "daak-pair-offer-v1" && id < own) {
         // Only the deterministic authority can supply a credential. The ack
         // follows durable local storage; the sender can repair a lost ack.
@@ -2455,6 +2456,7 @@ export class DaakEngine {
   private tick() {
     const now = performance.now();
     this.refreshNearby();
+    this.pruneSlots();
     for (const s of this.live()) {
       const l = s.link;
       if (!l || s.view.state !== "connected") continue;
@@ -2502,7 +2504,7 @@ export class DaakEngine {
     const old = this.presencePeer;
     this.presencePeer = undefined;
     safeClose(() => old?.destroy());
-    for (const c of this.contacts) this.presence[c.id] = "unknown";
+    for (const c of this.contacts) this.presence[c.id] = this.find(c.id)?.view.state==="connected"?"online":"unknown";
     this.emit();
   }
   private respondPresence(raw: SignalConnection, own: Identity | undefined) {
@@ -2779,7 +2781,6 @@ export class DaakEngine {
     this.voice.dispose();
     this.disposed = true;
     clearInterval(this.heartbeat);
-    clearTimeout(this.signalTimer);
     for (const s of this.sessions.values()) {
       // Best effort graceful page departure. Unlike End session this does
       // not pause trusted reconnection; abrupt closures use recovery instead.
@@ -2790,8 +2791,7 @@ export class DaakEngine {
     }
     this.sessions.clear();
     this.closePresence();
-    safeClose(() => this.peer?.destroy());
-    this.signal.dispose();
+    for(const slot of [...this.slots.values()])this.destroySlot(slot);
     safeClose(() => this.bus?.close());
     document.removeEventListener("visibilitychange", this.foreground);
     window.removeEventListener("online", this.online);

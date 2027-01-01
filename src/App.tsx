@@ -1469,7 +1469,6 @@ function ProfileDialog({onClose,qrSide,onFaceChange}:{onClose:()=>void;qrSide:bo
   const avatar=useApp(s=>s.snapshot.profile.avatar);
   const profile={name:profileName,avatar};
   const permanent=useApp(s=>s.snapshot.identity.mode==="permanent");
-  const active=useApp(s=>s.snapshot.sessions.some(s=>!["closed","failed"].includes(s.state)));
   const [publicId,setPublicId]=useState("");
   const [name,setName]=useState(profile.name),[editing,setEditing]=useState(false),[error,setError]=useState(""),[file,setFile]=useState<File>();
   const [qr,setQr]=useState(""),[link,setLink]=useState(""),[shareFile,setShareFile]=useState<File>(),[shareMenu,setShareMenu]=useState(false),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
@@ -1587,7 +1586,7 @@ function ProfileDialog({onClose,qrSide,onFaceChange}:{onClose:()=>void;qrSide:bo
       <input ref={photoInput} className="visually-hidden-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={e=>{setFile(e.target.files?.[0]);e.target.value="";}}/>
       {file&&<div className="slab-extra"><Suspense fallback={<p>Opening image…</p>}><ProfileCrop file={file} onCancel={()=>setFile(undefined)} onApply={image=>{try{engine.setProfile(profile.name,image);setFile(undefined);setError("");}catch(e){setError((e as Error).message);}}}/></Suspense></div>}
       <div className="identity-control-strip"><div className="card-pagination"><button type="button" disabled={editing||!!file} aria-pressed={!qrSide} onClick={()=>face(false)}>Identity</button><button type="button" disabled={editing||!!file} aria-pressed={qrSide} onClick={()=>face(true)}>QR code</button></div>
-      {qrSide&&!permanent&&<button className="card-online text-button" disabled={busy||active||!link} title={active?"End temporary chats before making your permanent identity reachable.":"Go online with this permanent identity to receive connections."} onClick={async()=>{setBusy(true);try{await engine.setMode("permanent");}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{busy?"Switching…":"Use permanent identity"}</button>}
+      {qrSide&&!permanent&&<button className="card-online text-button" disabled={busy||!link} title="Go online with this permanent identity without ending existing chats." onClick={async()=>{setBusy(true);try{await engine.setMode("permanent");}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{busy?"Switching…":"Use permanent identity"}</button>}
       {shareMenu&&<div className="slab-extra share-fallback"><p>Share both the link and card image using your preferred app.</p><div className="button-row"><button className="secondary" onClick={()=>void copy()}><Copy size={15}/> Copy contact link</button><button className="secondary" onClick={download}><Download size={15}/> Save card image</button></div>{navigator.share&&<button className="text-button" onClick={()=>void navigator.share({title:profile.name+" on Daak",url:link}).catch(()=>{})}>Share link only</button>}<button className="text-button" onClick={()=>setShareMenu(false)}>Done</button></div>}
       {error&&<p role="status" className="slab-status">{error}{!qr&&<button className="text-button" onClick={()=>setAttempt(i=>i+1)}>Try again</button>}</p>}
       </div>
