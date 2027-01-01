@@ -1,6 +1,6 @@
 /* Daak caches the application shell only. Never cache peer messages, keys, files or credentials. */
 const PREFIX='daak-shell-';
-const CACHE=PREFIX+'v17';
+const CACHE=PREFIX+'v18';
 const root=new URL('./',self.registration.scope);
 const shell=url=>url.origin===root.origin&&url.pathname.startsWith(root.pathname)&&!url.search&&(/^(?:assets\/[a-zA-Z0-9_.-]+|favicon\.svg|icon-(?:192|512)\.png|manifest\.webmanifest|index\.html)$/.test(url.pathname.slice(root.pathname.length))||url.pathname===root.pathname);
 self.addEventListener('install',event=>event.waitUntil((async()=>{try{const cache=await caches.open(CACHE);const response=await fetch(root,{cache:'reload'});if(!response.ok)throw Error('Shell unavailable');const markup=await response.clone().text();const urls=[new URL('favicon.svg',root),new URL('icon-192.png',root),new URL('icon-512.png',root),new URL('manifest.webmanifest',root),...Array.from(markup.matchAll(/(?:src|href)="([^"\s]+)"/g),m=>new URL(m[1],root)).filter(shell)];await cache.addAll([...new Set(urls.map(u=>u.href))]);await cache.put(root,response)}catch{/* Notification delivery must not depend on precaching. */}await self.skipWaiting()})()));
