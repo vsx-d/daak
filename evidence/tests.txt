@@ -1,0 +1,31 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> daak-messenger@0.1.0-dev test
+> node --test tests/*.test.mjs
+
+✔ GIF validation preserves all original frames and infers MIME safely (189.978875ms)
+✔ stored GIF message retains attachment metadata and avatars remain restricted (66.410576ms)
+✔ switch modes while both identity sessions remain connected and recover on their original nostr route (1472.178094ms)
+✔ switch modes while both identity sessions remain connected and recover on their original peerjs route (1463.795742ms)
+✔ two LAN companions discover over multicast and exchange signed signaling events without internet (367.951492ms)
+✔ notification opt-in, active worker, per-conversation cooldown, call lifecycle and permission error (11.874074ms)
+✔ relay quota remains conservative across route transitions (21.665243ms)
+✔ permanent identity proof binds both keys and DTLS fingerprints (107.449157ms)
+✔ binary file transfer requires consent then preserves raw bytes (18.221181ms)
+✔ recovery presence proof is domain, role, nonce and transport bound (147.724381ms)
+✔ LAN quota is raised only on a confirmed direct route; memory fallback stays small (1.98048ms)
+✔ binary transfer applies disk backpressure, writes incrementally and cleans up (311.926049ms)
+✔ failed disk write cancels both ends before completion (13.990949ms)
+✔ OPFS sink opens one disk writer, commits and removes a private file (3.008095ms)
+✔ legacy compatibility also acknowledges only written chunks (96.700742ms)
+✔ ring repeats only while incoming and handles autoplay restrictions (3.023715ms)
+✔ call events persist locally but cannot be imported from the wire (2.345153ms)
+✔ voice consent, audio-only negotiation, busy, mute, hangup and cancelled permission (9.458129ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3804.872795
