@@ -50,6 +50,7 @@ jobs:
           trap 'kill "$signal" "$web" 2>/dev/null || true' EXIT
           DAAK_SIMULATION=1 python -u tests/network_smoke.py
           DAAK_SIMULATION=1 python -u tests/trusted_smoke.py
+          DAAK_NETWORK_TEST_URL=http://127.0.0.1:4174 python -u tests/voice_smoke.py
       - name: Private rendezvous discovery regression
         if: always()
         run: |
@@ -62,6 +63,7 @@ jobs:
           web=$!
           trap 'kill "$signal" "$relay" "$web" 2>/dev/null || true' EXIT
           DAAK_RTC_SIMULATION=1 DAAK_NETWORK_TEST_URL=http://127.0.0.1:4176 python -u tests/warm_discovery_smoke.py
+          DAAK_NETWORK_TEST_URL=http://127.0.0.1:4176 python -u tests/voice_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

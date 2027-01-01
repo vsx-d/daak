@@ -137,3 +137,13 @@ DAAK_RTC_SIMULATION=1 node tests/nostr-relay.mjs # terminal 2
 python -m http.server 4176 --bind 127.0.0.1 --directory dist-hybrid-simulation # terminal 3
 DAAK_RTC_SIMULATION=1 DAAK_NETWORK_TEST_URL=http://127.0.0.1:4176 python -u tests/warm_discovery_smoke.py
 ```
+
+## One-to-one voice calling
+
+The `daak-call-v1` extension negotiates a separate native audio-only WebRTC peer connection over the accepted chat link. Existing session authentication and consent apply; the `daak-cap-v2` voice flag prevents dialing clients without support. The existing ICE/TURN configuration is reused. Voice packets are not transmitted as chat data.
+
+- Explicit caller action requests microphone permission. Recipients receive the caller identity and an accept/decline prompt without opening the microphone or audio peer connection until acceptance. Only one call can be active per browser client; call IDs and session IDs bind setup and termination to that call. No video, recording, or group calls.
+- SDP is restricted to a single audio media section; ICE signaling is bounded. Call setup and ringing expire; hang-up, denial, interruption and session closure release local and remote tracks and close the audio transport. A chat reconnect never restarts a call automatically. The UI includes duration, mute, end and playback permission fallback. Other chat sessions remain usable.
+- Browser notifications and ringing are best-effort while the page remains running. There is no background call wake-up service; TURN may be necessary across restrictive networks.
+
+Validation: controller unit tests and `tests/voice_smoke.py` exercise consent, permission denial, decline, cancellation, bidirectional native WebRTC RTP using fake microphones, mute, concurrent text messages and cleanup on both clients. The browser regression uses loopback simulated chat signaling/transport, not real production carriers. Physical Android/iOS/desktop and cross-network audio quality and NAT/TURN tests remain pending.

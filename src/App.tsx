@@ -26,6 +26,11 @@ import {
   MessageCircle,
   MoreHorizontal,
   Paperclip,
+  Phone,
+  PhoneOff,
+  Mic,
+  MicOff,
+  Volume2,
   Plus,
   QrCode,
   Search,
@@ -54,6 +59,7 @@ const makeQr = async (url:string) => (await import("qrcode")).default.toDataURL(
 import { engine, useApp } from "./store";
 import { identityProtocol } from "./engine/protocol";
 import type { Contact, SessionView, FileView, Presence } from "./engine/types";
+import type { CallView } from "./engine/voice";
 
 type DialogKind =
   | "share"
@@ -210,6 +216,87 @@ function Modal({
 }
 function FooterState({status,onRetry}:{status:string;onRetry:()=>void}){
   return <div className="network-state"><span className="network-label">{status==="online"?<Wifi size={15}/>:<WifiOff size={15}/>}<span>{status==="online"?"Online":status==="starting"?"Connecting…":"Network offline"}</span></span><IconButton label="Force refresh connections" className="network-refresh" onClick={onRetry}><RefreshCw size={15}/></IconButton></div>;
+}
+// Calls follow the app, not the selected chat. Ringing is deliberately
+// interruptive; an accepted call becomes a compact nonmodal control strip.
+function VoiceCallButton({session}:{session:SessionView}) {
+  const busy=useApp(s=>!!s.snapshot.call&&s.snapshot.call.phase!=="ended");
+  const supported=session.voiceSupported===true;
+  return <IconButton className="voice-header-call" label={!supported?"Voice calling unavailable":busy?"Voice call in progress":"Voice call"} disabled={!supported||busy} onClick={()=>engine.startVoiceCall(session.id)}><Phone size={20}/></IconButton>;
+}
+function VoiceCallPanel({call}:{call?:CallView}) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const ring = useRef<HTMLDialogElement>(null);
+  const [blocked,setBlocked]=useState(false);
+  const [now,setNow]=useState(Date.now);
+  useEffect(()=>{
+    const el=audio.current;
+    if(!el)return;
+    el.srcObject=call?.stream??null;
+    setBlocked(false);
+    let current=true;
+    if(call?.stream)void el.play().catch(()=>{if(current)setBlocked(true);});
+    return()=>{current=false;el.pause();el.srcObject=null;};
+  },[call?.stream]);
+  useEffect(()=>{
+    if(call?.phase!=="incoming")return;
+    const dialog=ring.current;dialog?.showModal();
+    // A quiet, non-musical notification tone; browsers may block autoplay.
+    let context:AudioContext|undefined;
+    let timer:ReturnType<typeof setInterval>|undefined;
+    let stopped=false;
+    try {
+      context=new AudioContext();
+      const ctx=context;
+      const beep=()=>{
+        if(ctx.state!=="running")return;
+        const start=ctx.currentTime;
+        for(const delay of [0,.23]){
+          const tone=ctx.createOscillator(),gain=ctx.createGain();
+          tone.frequency.value=520;gain.gain.setValueAtTime(0,start+delay);
+          gain.gain.linearRampToValueAtTime(.035,start+delay+.02);
+          gain.gain.linearRampToValueAtTime(0,start+delay+.16);
+          tone.connect(gain);gain.connect(ctx.destination);tone.start(start+delay);tone.stop(start+delay+.17);
+        }
+      };
+      void ctx.resume().then(()=>{if(!stopped){beep();timer=setInterval(beep,3200);}}).catch(()=>{});
+    }catch{/* visual ring still works */}
+    return()=>{stopped=true;clearInterval(timer);if(context)void context.close().catch(()=>{});dialog?.close();};
+  },[call?.id,call?.phase]);
+  useEffect(()=>{
+    if(!call?.startedAt||call.phase!=="connected")return;
+    setNow(Date.now());const tick=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(tick);
+  },[call?.startedAt,call?.phase]);
+  const elapsed=call?.startedAt?Math.max(0,Math.floor((now-call.startedAt)/1000)):0;
+  const duration=Math.floor(elapsed/60).toString().padStart(2,"0")+":"+(elapsed%60).toString().padStart(2,"0");
+  const status=call?.status??(call?.phase==="preparing"?"Allow microphone access":call?.phase==="outgoing"?"Calling…":call?.phase==="connecting"?"Connecting audio…":call?.phase==="connected"?"Voice call":"Call ended");
+  return <>
+    <audio ref={audio} autoPlay aria-hidden="true" />
+    {call?.phase==="incoming" ? <dialog ref={ring} className="voice-ring" aria-labelledby="voice-caller" onCancel={e=>{e.preventDefault();engine.declineVoiceCall();}}>
+      <div className="voice-ring-main">
+        <div className="voice-ring-avatar"><Avatar name={call.name} image={call.avatar} large/></div>
+        <h2 id="voice-caller">{call.name}</h2>
+        <p role="status">Incoming voice call</p>
+      </div>
+      <div className="voice-ring-actions">
+        <button type="button" className="voice-decline" onClick={()=>engine.declineVoiceCall()}><PhoneOff size={21}/> Decline</button>
+        <button type="button" className="voice-accept" onClick={()=>engine.acceptVoiceCall()}><Phone size={21}/> Accept</button>
+      </div>
+    </dialog> : call && <section className="voice-strip" role="region" aria-label="Voice call controls">
+      <div className="voice-strip-main">
+        <div className="voice-strip-avatar"><Avatar name={call.name} image={call.avatar}/></div>
+        <div className="voice-strip-info">
+          <strong>{call.name}</strong>
+          <div className="voice-strip-status"><span role="status">{status}</span>{call.phase==="connected"&&<time aria-label="Call duration">{duration}</time>}</div>
+        </div>
+        {call.phase==="ended" ? <IconButton label="Dismiss call status" onClick={()=>engine.dismissVoiceCall()}><X size={20}/></IconButton> : <>
+          {(call.phase==="outgoing"||call.phase==="connecting"||call.phase==="connected")&&<button type="button" className="voice-control" aria-label={call.muted?"Unmute microphone":"Mute microphone"} title={call.muted?"Unmute microphone":"Mute microphone"} aria-pressed={call.muted} onClick={()=>engine.muteVoiceCall()} disabled={call.phase!=="connected"}>{call.muted?<MicOff size={20}/>:<Mic size={20}/>}</button>}
+          <button type="button" className="voice-control voice-hangup" title={call.phase==="connected"?"End call":"Cancel call"} aria-label={call.phase==="connected"?"End call":"Cancel call"} onClick={()=>engine.endVoiceCall()}><PhoneOff size={21}/></button>
+        </>}
+      </div>
+      {blocked&&call.stream&&call.phase!=="ended"&&<button className="text-button voice-play" onClick={()=>void audio.current?.play().then(()=>setBlocked(false)).catch(()=>setBlocked(true))}><Volume2 size={17}/> Enable audio</button>}
+    </section>}
+  </>;
 }
 function Composer({ session }: { session: SessionView }) {
   const draft = useApp((s) => s.drafts[session.id] || "");
@@ -568,6 +655,7 @@ function Chat({
             )}
           </div>
         </div>
+        {session&&active&&<VoiceCallButton session={session}/>}
         <IconButton label="Conversation details" onClick={onDetails}>
           <Info size={21} />
         </IconButton>
@@ -1951,6 +2039,7 @@ export function App() {
           </div>
         )}
       </div>
+      <VoiceCallPanel call={snap.call}/>
       {(!snap.profile.name || launching) && (
         <Onboarding
           launching={launching}

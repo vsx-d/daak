@@ -19,6 +19,10 @@ For a production build: `npm run build`, then serve `dist/` over localhost or HT
 
 See [UI discussion](docs/UI-DISCUSSION.md), [design system](DESIGN.md), and [engine milestone](docs/ENGINE.md) for scope and constraints. Both peers must be online; chat history is stored on-device (up to 400 recent text messages per conversation); history sharing requires explicit approval from the connected peer. Browser storage is not an encrypted vault, and clearing site data removes locally saved history and profiles. Network discovery prefers Trystero/Nostr (0.27.0), with PeerJS as a compatibility fallback; messages travel over WebRTC. Previously authenticated mutual contacts can maintain up to eight private, password-protected Trystero rendezvous channels per device. Join/leave events replace routine cold presence scans for these contacts; automatic reconnection still requires a fresh authenticated presence proof instead of repeatedly dialing unreachable peers. Mutually saved contacts resume without a new approval; intentionally ended sessions stay paused until reopened. Public signaling and relay availability vary with network conditions.
 
+## Voice calls
+
+Click the phone icon in a connected chat. Both peers need current Daak clients, microphone permission and an available WebRTC route. An incoming call requires explicit acceptance; calls use a separate encrypted audio-only peer connection, with the existing chat carrying call setup and control. Mute, duration, cancellation and hang-up are supported. Only one call per device is allowed; other chats remain usable. No recording, group calls, video or automatic call restart. Browser background suspension can interrupt calls and prevent incoming alerts.
+
 ## Contributors
 
 - **[vsx](https://github.com/vsx-d)** — creator and project owner.

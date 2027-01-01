@@ -1,3 +1,4 @@
+import type { CallView } from "./voice";
 export type Mode = "temporary" | "permanent";
 export type ConnectionState =
   | "connecting"
@@ -71,6 +72,7 @@ export interface SessionView {
   historySupported?: boolean;
   archived?: boolean;
   waitingForPeer?: boolean;
+  voiceSupported?: boolean;
 }
 export interface IdentityView {
   mode: Mode;
@@ -81,6 +83,7 @@ export interface IdentityView {
   error?: string;
 }
 export interface EngineSnapshot {
+  call?: CallView;
   identity: IdentityView;
   profile: { name: string; avatar?: string };
   storageError?: string;

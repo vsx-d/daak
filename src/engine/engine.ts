@@ -1,3 +1,4 @@
+import { VoiceCallController } from "./voice";
 import { parseContactCard, signedContactLink } from "./contact-card";
 import { INLINE_MAX, rasterImage } from "./images";
 import {
@@ -153,6 +154,22 @@ export class DaakEngine {
     },
     (id, available) => this.pairPresenceChanged(id, available),
   );
+  private voice = new VoiceCallController(
+    (id,data)=>{const s=this.sessions.get(id);return !!s&&this.sendExtension(s,data);},
+    ()=>this.options().config,
+    ()=>this.emit(),
+    id=>this.notify("Incoming voice call.",id),
+  );
+  startVoiceCall(id:string) {
+    const s=this.sessions.get(id);
+    if(!s||s.view.state!=="connected"||!s.link?.open||!s.view.voiceSupported)return;
+    void this.voice.start({sessionId:id,name:s.view.name,avatar:s.view.avatar});
+  }
+  acceptVoiceCall(){void this.voice.accept();}
+  declineVoiceCall(){this.voice.decline();}
+  endVoiceCall(){this.voice.hangup();}
+  dismissVoiceCall(){this.voice.dismiss();}
+  muteVoiceCall(){this.voice.toggleMute();}
   private nostrProbeMissAt = new Map<string, number>();
   private bus?: BroadcastChannel;
   private sessions = new Map<string, Session>();
@@ -213,6 +230,7 @@ export class DaakEngine {
   }
   snapshot(): EngineSnapshot {
     return {
+      call: this.voice.view,
       identity: { ...this.identity },
       profile: { ...this.profile },
       storageError: this.storageError,
@@ -1502,6 +1520,7 @@ export class DaakEngine {
     s.view.historyStatus = undefined;
     s.historyOutgoing = undefined;
     s.view.historySupported = false;
+    s.view.voiceSupported = false;
     s.view.verified = l.verified;
     s.view.error = undefined;
     s.view.route = l.owner.local ? "local" : "unknown";
@@ -1609,6 +1628,8 @@ export class DaakEngine {
     }
   }
   private detach(s: Session, delay = 0) {
+    this.voice.closeSession(s.view.id);
+    s.view.voiceSupported=false;
     clearTimeout(s.timer);
     clearTimeout(s.retry);
     s.recoveryProbe?.();
@@ -2059,7 +2080,7 @@ export class DaakEngine {
     const l=s.link;
     if(l) {
       this.sendExtension(s,{gl:"daak-cap-v2",saved:this.saved(s,l),inline:true,
-        rendezvous:this.signal.enabled,automatic:l.verified && this.canTrust(s.view.remoteId,l.remoteHello?.pub)});
+        rendezvous:this.signal.enabled,voice:VoiceCallController.supported(),automatic:l.verified && this.canTrust(s.view.remoteId,l.remoteHello?.pub)});
       this.negotiatePair(s,l);
     }
   }
@@ -2202,6 +2223,7 @@ export class DaakEngine {
     if (d.gl === "daak-cap-v2") {
       l.remoteSaved = l.verified && d.saved === true;
       l.inlineSupported = d.inline === true;
+      s.view.voiceSupported=d.voice===true&&VoiceCallController.supported();
       l.remotePair = d.rendezvous === true;
       l.remotePairAuto = l.verified && l.remoteSaved && d.automatic === true;
       if (l.remotePair && !l.remotePairAuto && l.verified && this.pairs.delete(s.view.remoteId)) {
@@ -2211,6 +2233,12 @@ export class DaakEngine {
       }
       this.negotiatePair(s,l);
       if (!this.canInline(s,l) && l.photo) { clearTimeout(l.photo.timer); l.photo=undefined; }
+      this.emit();
+      return true;
+    }
+    if (d.gl === "daak-call-v1") {
+      if(s.view.voiceSupported&&s.view.state==="connected"&&l.open)
+        await this.voice.receive({sessionId:s.view.id,name:s.view.name,avatar:s.view.avatar},d);
       return true;
     }
     if (d.gl === "daak-pair-offer-v1" || d.gl === "daak-pair-ack-v1") {
@@ -2746,6 +2774,7 @@ export class DaakEngine {
   }
   dispose() {
     if (this.disposed) return;
+    this.voice.dispose();
     this.disposed = true;
     clearInterval(this.heartbeat);
     clearTimeout(this.signalTimer);
