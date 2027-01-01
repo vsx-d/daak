@@ -60,6 +60,7 @@ import { engine, useApp } from "./store";
 import { identityProtocol } from "./engine/protocol";
 import type { Contact, SessionView, FileView, Presence } from "./engine/types";
 import type { CallView } from "./engine/voice";
+import { IncomingRingtone } from "./ringtone";
 
 type DialogKind =
   | "share"
@@ -228,6 +229,24 @@ function VoiceCallPanel({call}:{call?:CallView}) {
   const audio = useRef<HTMLAudioElement>(null);
   const ring = useRef<HTMLDialogElement>(null);
   const [blocked,setBlocked]=useState(false);
+  const [ringBlocked,setRingBlocked]=useState(false);
+  const ringtone=useRef<IncomingRingtone|null>(null);
+  useEffect(()=>{
+    const r=new IncomingRingtone(setRingBlocked);ringtone.current=r;
+    const unlock=()=>r.unlock(), stop=()=>r.stop();
+    // First ordinary interaction unlocks sound before an incoming network event.
+    window.addEventListener("pointerup",unlock,true);
+    window.addEventListener("click",unlock,true);
+    window.addEventListener("keydown",unlock,true);
+    window.addEventListener("pagehide",stop);
+    return()=>{
+      window.removeEventListener("pointerup",unlock,true);
+      window.removeEventListener("click",unlock,true);
+      window.removeEventListener("keydown",unlock,true);
+      window.removeEventListener("pagehide",stop);
+      r.dispose();ringtone.current=null;
+    };
+  },[]);
   const [now,setNow]=useState(Date.now);
   useEffect(()=>{
     const el=audio.current;
@@ -241,27 +260,8 @@ function VoiceCallPanel({call}:{call?:CallView}) {
   useEffect(()=>{
     if(call?.phase!=="incoming")return;
     const dialog=ring.current;dialog?.showModal();
-    // A quiet, non-musical notification tone; browsers may block autoplay.
-    let context:AudioContext|undefined;
-    let timer:ReturnType<typeof setInterval>|undefined;
-    let stopped=false;
-    try {
-      context=new AudioContext();
-      const ctx=context;
-      const beep=()=>{
-        if(ctx.state!=="running")return;
-        const start=ctx.currentTime;
-        for(const delay of [0,.23]){
-          const tone=ctx.createOscillator(),gain=ctx.createGain();
-          tone.frequency.value=520;gain.gain.setValueAtTime(0,start+delay);
-          gain.gain.linearRampToValueAtTime(.035,start+delay+.02);
-          gain.gain.linearRampToValueAtTime(0,start+delay+.16);
-          tone.connect(gain);gain.connect(ctx.destination);tone.start(start+delay);tone.stop(start+delay+.17);
-        }
-      };
-      void ctx.resume().then(()=>{if(!stopped){beep();timer=setInterval(beep,3200);}}).catch(()=>{});
-    }catch{/* visual ring still works */}
-    return()=>{stopped=true;clearInterval(timer);if(context)void context.close().catch(()=>{});dialog?.close();};
+    const r=ringtone.current;r?.start();
+    return()=>{r?.stop();dialog?.close();};
   },[call?.id,call?.phase]);
   useEffect(()=>{
     if(!call?.startedAt||call.phase!=="connected")return;
@@ -277,6 +277,7 @@ function VoiceCallPanel({call}:{call?:CallView}) {
         <div className="voice-ring-avatar"><Avatar name={call.name} image={call.avatar} large/></div>
         <h2 id="voice-caller">{call.name}</h2>
         <p role="status">Incoming voice call</p>
+        {ringBlocked&&<button type="button" className="text-button voice-ringtone-enable" onClick={()=>ringtone.current?.unlock()}><Volume2 size={16}/> Enable ringtone</button>}
       </div>
       <div className="voice-ring-actions">
         <button type="button" className="voice-decline" onClick={()=>engine.declineVoiceCall()}><PhoneOff size={21}/> Decline</button>
@@ -545,8 +546,13 @@ function InlinePhoto({session,id}:{session:string;id:string}) {
   return url?<a className="inline-photo-link" href={url} download="daak-photo"><img className="inline-photo" src={url} alt="Shared photo" loading="lazy"/></a>:<span>Photo unavailable on this device</span>;
 }
 const MessageTimeline=memo(function MessageTimeline({session}:{session:SessionView}){
-  const lastOut=[...session.messages].reverse().find(m=>m.direction==="out");
-  return <>{session.messages.map(m=><div className={`message-row ${m.direction}`} key={m.id} data-read-id={m.direction==="in"?m.id:undefined}>
+  const lastOut=[...session.messages].reverse().find(m=>m.direction==="out"&&!m.callEvent);
+  return <>{session.messages.map(m=>m.callEvent?
+    <div className="call-timeline-event" key={m.id}>
+      {m.callEvent==="started"?<Phone size={15} aria-hidden="true"/>:<PhoneOff size={15} aria-hidden="true"/>}
+      <span>{m.text}</span><time dateTime={new Date(m.at).toISOString()}>{time(m.at)}</time>
+    </div>:
+    <div className={`message-row ${m.direction}`} key={m.id} data-read-id={m.direction==="in"?m.id:undefined}>
     <div className="message-group"><div className={`message-bubble ${m.image?"photo-bubble":""}`}>{m.image?<InlinePhoto session={session.id} id={m.id}/>:m.text}</div>
     <span className="message-time">{time(m.at)}{m.id===lastOut?.id&&m.seen&&<span className="seen-label">Seen</span>}</span></div>
   </div>)}</>;

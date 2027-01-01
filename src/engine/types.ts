@@ -26,6 +26,8 @@ export interface Message {
   at: number;
   direction: "in" | "out";
   seen?: boolean;
+  /** Locally observed voice events, never accepted from peer message/history packets. */
+  callEvent?: "started" | "ended";
   image?: { size: number; mime: string };
 }
 export interface Transfer {

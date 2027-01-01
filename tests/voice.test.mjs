@@ -42,14 +42,20 @@ test('voice consent, audio-only negotiation, busy, mute, hangup and cancelled pe
   }}}});
   globalThis.RTCPeerConnection=PC;globalThis.MediaStream=Stream;
   const ab={sessionId:'ab',name:'Bob'},ba={sessionId:'ba',name:'Alice'};
-  const queue=[];let a,b,notifications=0;
-  a=new VoiceCallController((id,d)=>{assert.equal(id,'ab');queue.push(()=>b.receive(ba,d));return true;},()=>({}),()=>{},()=>{});
-  b=new VoiceCallController((id,d)=>{if(id==='ba')queue.push(()=>a.receive(ab,d));else queue.push(()=>assert.equal(d.reason,'busy'));return true;},()=>({}),()=>{},()=>notifications++);
+  const queue=[],aLog=[],bLog=[];let a,b,notifications=0;
+  a=new VoiceCallController((id,d)=>{assert.equal(id,'ab');queue.push(()=>b.receive(ba,d));return true;},()=>({}),()=>{},()=>{},(session,m)=>aLog.push({session,...m}));
+  b=new VoiceCallController((id,d)=>{if(id==='ba')queue.push(()=>a.receive(ab,d));else queue.push(()=>assert.equal(d.reason,'busy'));return true;},()=>({}),()=>{},()=>notifications++,(session,m)=>bLog.push({session,...m}));
   async function flush(){while(queue.length)await queue.shift()();}
   try {
     await a.start(ab);await flush();
     assert.equal(a.view.phase,'outgoing');assert.equal(b.view.phase,'incoming');
     assert.equal(micRequests,1);assert.equal(notifications,1);
+    const finishedId=a.view.id;
+    assert.equal(aLog[0].text,'You started a voice call');
+    assert.equal(bLog[0].text,'Alice started a voice call');
+    assert.equal(aLog[0].session,'ab');assert.equal(bLog[0].session,'ba');
+    assert.equal(aLog[0].id,bLog[0].id);
+    assert.equal(aLog[0].callEvent,'started');
     await b.receive({sessionId:'other',name:'Other'},{id:a.view.id,kind:'end',reason:'ended'});
     assert.equal(b.view.phase,'incoming');
     await b.receive(ba,{id:a.view.id,kind:'offer',sdp:SDP});
@@ -64,13 +70,30 @@ test('voice consent, audio-only negotiation, busy, mute, hangup and cancelled pe
     a.hangup();await flush();
     assert.equal(a.view.phase,'ended');assert.equal(b.view.phase,'ended');
     assert(streams.every(s=>s.getTracks().every(t=>t.readyState==='ended')));
+    assert.equal(aLog.length,2);assert.equal(bLog.length,2);
+    for(const log of [aLog,bLog]){
+      assert.match(log[1].text,/^Voice call ended · \d+:\d{2}$/);
+      assert.equal(log[1].callEvent,'ended');
+    }
     a.dismiss();b.dismiss();
+    await b.receive(ba,{id:finishedId,kind:'invite'});
+    assert.equal(b.view,undefined);assert.equal(bLog.length,2);
     let release;hold=new Promise(r=>release=r);
     const pending=a.start(ab);assert.equal(a.view.phase,'preparing');a.hangup();
     release();hold=undefined;await pending;await flush();
     assert.equal(b.view,undefined);assert.equal(streams.at(-1).getTracks()[0].readyState,'ended');
     a.dismiss();
     denied=true;await a.start(ab);assert.match(a.view.status,/Microphone/);await flush();assert.equal(b.view,undefined);
+    assert.equal(aLog.length,2);assert.equal(bLog.length,2);
+    denied=false;a.dismiss();
+    await a.start(ab);await flush();b.decline();await flush();
+    assert.equal(aLog.at(-1).text,'Voice call declined');
+    assert.equal(bLog.at(-1).text,'Voice call declined');
+    a.dismiss();b.dismiss();
+    await a.start(ab);await flush();a.hangup();await flush();
+    assert.equal(aLog.at(-1).text,'Voice call cancelled');
+    assert.equal(bLog.at(-1).text,'Missed voice call');
+    assert.equal(aLog.length,6);assert.equal(bLog.length,6);
   } finally {
     a.dispose();b.dispose();
     if(old.navigator)Object.defineProperty(globalThis,'navigator',old.navigator);else delete globalThis.navigator;

@@ -1,6 +1,8 @@
 // A single, consent-driven audio call. Only the accepted chat link carries
 // invitations, SDP and ICE; the dedicated RTC carries encrypted audio.
 // A chat reconnect never silently reopens a microphone.
+import type { Message } from "./types";
+
 export type CallPhase = "preparing" | "outgoing" | "incoming" | "connecting" | "connected" | "ended";
 export interface CallView {
   id: string;
@@ -19,7 +21,7 @@ type EndReason = "ended" | "declined" | "busy" | "timeout" | "failed" | "permiss
 type Signal = {gl:"daak-call-v1"; id:string; kind:string; [key:string]:unknown};
 type Active = { view:CallView; local?:MediaStream; pc?:RTCPeerConnection; timer?:ReturnType<typeof setTimeout>;
   disconnectTimer?:ReturnType<typeof setTimeout>; candidates:RTCIceCandidateInit[]; candidateCount:number;
-  invited:boolean; descriptionSet:boolean; remoteStream?:MediaStream };
+  invited:boolean; logged:boolean; descriptionSet:boolean; remoteStream?:MediaStream };
 const idValid = (value:unknown): value is string => typeof value==="string" && /^[a-f0-9]{32}$/.test(value);
 const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
 const textFor:Record<EndReason,string> = {
@@ -46,16 +48,46 @@ const readCandidate=(value:unknown):RTCIceCandidateInit|undefined=>{
 };
 export class VoiceCallController {
   private active?:Active;
+  // Bound replay protection for recently handled inbound call invitations.
+  private recentInvites=new Set<string>();
   constructor(private send:(session:string,data:Signal)=>boolean,
     private config:()=>RTCConfiguration|undefined,private change:()=>void,
-    private incoming:(session:string)=>void) {}
+    private incoming:(session:string)=>void,
+    private record:(session:string,message:Message)=>void=()=>{}) {}
   static supported(){return typeof RTCPeerConnection==="function"&&typeof navigator.mediaDevices?.getUserMedia==="function";}
   get view(){return this.active ? {...this.active.view} : undefined;}
   get busy(){return !!this.active && this.active.view.phase!=="ended";}
   private current(c:Active){return this.active===c && c.view.phase!=="ended";}
   private make(peer:CallPeer,id:string,incoming:boolean):Active {
-    const c:Active={view:{...peer,id,incoming,phase:incoming?"incoming":"preparing",muted:false},candidates:[],candidateCount:0,invited:incoming,descriptionSet:false};
-    this.active=c;this.change();return c;
+    const c:Active={view:{...peer,id,incoming,phase:incoming?"incoming":"preparing",muted:false},candidates:[],candidateCount:0,invited:incoming,logged:false,descriptionSet:false};
+    this.active=c;return c;
+  }
+  private log(c:Active,action:"started"|"ended",text:string,at=Date.now()){
+    this.record(c.view.sessionId,{id:"call:"+c.view.id+":"+action,at,
+      text,direction:c.view.incoming?"in":"out",callEvent:action});
+  }
+  private logStart(c:Active){
+    if(c.logged)return;
+    c.logged=true;
+    this.log(c,"started",c.view.incoming?c.view.name+" started a voice call":"You started a voice call");
+  }
+  private logEnd(c:Active,reason:EndReason,phase:CallPhase){
+    if(!c.logged)return;
+    const at=Date.now();
+    let text:string;
+    if(c.view.startedAt){
+      const seconds=Math.max(0,Math.floor((at-c.view.startedAt)/1000));
+      const duration=Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+      text=(reason==="ended"?"Voice call ended":"Voice call interrupted")+" · "+duration;
+    }else if(reason==="ended"){
+      text=c.view.incoming&&phase==="incoming"?"Missed voice call":"Voice call cancelled";
+    }else if(reason==="timeout"){
+      text=c.view.incoming&&phase==="incoming"?"Missed voice call":"Voice call · No answer";
+    }else if(reason==="declined")text="Voice call declined";
+    else if(reason==="busy")text="Voice call · Contact busy";
+    else if(reason==="permission")text="Voice call failed · Microphone unavailable";
+    else text="Voice call interrupted";
+    this.log(c,"ended",text,at);
   }
   private wire(c:Active,kind:string,extra:Record<string,unknown>={}){
     return this.send(c.view.sessionId,{gl:"daak-call-v1",id:c.view.id,kind,...extra});
@@ -79,13 +111,14 @@ export class VoiceCallController {
   }
   async start(peer:CallPeer){
     if(this.busy||!VoiceCallController.supported())return false;
-    const c=this.make(peer,newId(),false);
+    const c=this.make(peer,newId(),false);this.change();
     this.deadline(c,45000,"permission");
     if(!await this.microphone(c)||!this.current(c))return false;
     c.invited=true;
-    this.phase(c,"outgoing");
+    c.view.phase="outgoing";
     this.deadline(c,35000,"timeout");
     if(!this.wire(c,"invite"))this.finish(c,"failed",false);
+    else if(this.current(c)){this.logStart(c);this.change();}
     return true;
   }
   async accept(){
@@ -110,6 +143,7 @@ export class VoiceCallController {
     if(!this.current(c))return;
     // Deactivate first to prevent ICE/track callbacks and late permission
     // results from reviving a call which has already ended.
+    const phase=c.view.phase;
     c.view.phase="ended";c.view.status=textFor[reason];c.view.stream=undefined;
     clearTimeout(c.timer);clearTimeout(c.disconnectTimer);
     if(tell&&c.invited)this.wire(c,"end",{reason});
@@ -117,6 +151,7 @@ export class VoiceCallController {
     stop(c.local);stop(c.remoteStream);
     if(c.pc){c.pc.onicecandidate=null;c.pc.onconnectionstatechange=null;c.pc.ontrack=null;try{c.pc.close();}catch{/* closed */}}
     c.local=undefined;c.pc=undefined;c.remoteStream=undefined;c.candidates=[];
+    this.logEnd(c,reason,phase);
     this.change();
   }
   private createPC(c:Active){
@@ -183,7 +218,12 @@ export class VoiceCallController {
         if(this.active?.view.id===id&&this.active.view.sessionId===peer.sessionId)return;
         this.send(peer.sessionId,{gl:"daak-call-v1",id,kind:"end",reason:"busy"});return;
       }
+      const key=peer.sessionId+":"+id;
+      if(this.recentInvites.has(key))return;
+      this.recentInvites.add(key);
+      if(this.recentInvites.size>128)this.recentInvites.delete(this.recentInvites.values().next().value!);
       const c=this.make(peer,id,true);
+      this.logStart(c);this.change();
       this.deadline(c,35000,"timeout");this.incoming(peer.sessionId);return;
     }
     const c=this.active;

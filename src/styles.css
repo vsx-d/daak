@@ -2465,3 +2465,24 @@ textarea {
 }
 @media(prefers-reduced-motion:reduce){.voice-ring[open],.voice-strip{animation:none;}.voice-ring-actions button,.voice-control{transition:none;}}
 @media(prefers-reduced-transparency:reduce){.voice-ring::backdrop{backdrop-filter:none;}.voice-ring-main{background:var(--control);}}
+
+/* Call events are timeline notices, not sent message bubbles. */
+.call-timeline-event {
+  align-self:center;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-wrap:wrap;
+  gap:6px 8px;
+  max-width:100%;
+  padding:7px 12px;
+  border-radius:12px;
+  color:var(--muted);
+  background:var(--control);
+  font-size:12px;
+  line-height:1.45;
+  text-align:center;
+}
+.call-timeline-event > span {min-width:0;overflow-wrap:anywhere;}
+.call-timeline-event > time {font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.voice-ringtone-enable {margin:10px auto 0;min-height:44px;}

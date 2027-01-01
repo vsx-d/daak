@@ -159,6 +159,12 @@ export class DaakEngine {
     ()=>this.options().config,
     ()=>this.emit(),
     id=>this.notify("Incoming voice call.",id),
+    (id,message)=>{
+      const s=this.sessions.get(id);
+      if(!s||s.view.messages.some(m=>m.id===message.id))return;
+      s.view.messages=[...s.view.messages,message].slice(-400);
+      this.persistHistory();
+    },
   );
   startVoiceCall(id:string) {
     const s=this.sessions.get(id);
@@ -2013,7 +2019,7 @@ export class DaakEngine {
     const s=this.sessions.get(id), l=s?.link;
     if(!s || !l || !this.readReceipts || document.hidden || !document.hasFocus() || !s.view.historySupported || s.view.state!=="connected") return;
     const sent=l.seenSent??=new Set();
-    const allowed=new Set(s.view.messages.filter(m=>m.direction==="in").map(m=>m.id));
+    const allowed=new Set(s.view.messages.filter(m=>m.direction==="in"&&!m.callEvent).map(m=>m.id));
     const fresh=ids.filter(id=>allowed.has(id)&&!sent.has(id)).slice(0,64);
     if(fresh.length && this.sendExtension(s,{gl:"daak-seen-v1",ids:fresh})) for(const id of fresh) sent.add(id);
   }
@@ -2190,7 +2196,7 @@ export class DaakEngine {
     if (!s || !s.view.historyRequest || s.view.state !== "connected") return;
     const request = s.view.historyRequest;
     // Chunk the approved history to avoid large WebRTC data-channel packets.
-    const messages = allow ? s.view.messages.filter(m => !m.image).slice(-400).map(({seen: _seen, ...m})=>m) : [];
+    const messages = allow ? s.view.messages.filter(m => !m.image && !m.callEvent).slice(-400).map(({seen: _seen, ...m})=>m) : [];
     let complete = true;
     if (allow)
       for (let i = 0; i < messages.length; i += 8) {
@@ -2263,7 +2269,7 @@ export class DaakEngine {
       const ids=new Set(d.ids.slice(0,64));
       let changed=false;
       s.view.messages=s.view.messages.map(m=>{
-        if(m.direction==="out" && !m.seen && ids.has(m.id)) { changed=true; return {...m,seen:true}; }
+        if(m.direction==="out" && !m.callEvent && !m.seen && ids.has(m.id)) { changed=true; return {...m,seen:true}; }
         return m;
       });
       if(changed) { this.persistHistory(); this.emit(); }
