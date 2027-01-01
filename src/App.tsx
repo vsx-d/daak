@@ -305,7 +305,6 @@ function Composer({ session }: { session: SessionView }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
-  const gifRef = useRef<HTMLInputElement>(null);
   const allowed = session.state === "connected";
   const send = () => {
     const source = inputRef.current?.getBoundingClientRect();
@@ -390,14 +389,6 @@ function Composer({ session }: { session: SessionView }) {
             >
               <ImageIcon size={21} />
             </IconButton>
-            <IconButton
-              label="Choose a GIF"
-              className="gif-button"
-              disabled={!allowed || !session.files?.available}
-              onClick={() => gifRef.current?.click()}
-            >
-              <span aria-hidden="true">GIF</span>
-            </IconButton>
             <input
               hidden
               type="file"
@@ -417,13 +408,6 @@ function Composer({ session }: { session: SessionView }) {
                 const f = e.target.files?.[0];
                 if (f) void engine.offerFile(session.id, f);
                 e.target.value = "";
-              }}
-            />
-            <input hidden type="file" accept="image/gif,.gif" ref={gifRef}
-              onChange={(e) => {
-                const f=e.target.files?.[0];
-                if(f)void engine.offerFile(session.id,f);
-                e.target.value="";
               }}
             />
           </div>

@@ -164,4 +164,4 @@ Validation: controller unit tests and `tests/voice_smoke.py` exercise consent, p
 
 - The optional `gif:true` capability extends `daak-cap-v2` without breaking older clients. Mutual verified saves, the existing inline-photo budget and strict <2 MB remain required. Otherwise the GIF uses the consent-based file protocol.
 - GIF87a/89a signatures, global/local color tables, bounds of every image descriptor, data sub-block boundaries and terminating trailer are validated before native bitmap decoding. Max 4 MP canvas, 240 frames and 160 million cumulative canvas pixels. Bytes are retained unchanged as `image/gif` so the browser can animate the original; persisted metadata retains MIME and image size. Profile picture rules remain unchanged.
-- Use the GIF composer control or existing image/attachment picker. The inline image link downloads the original GIF; old/large attachments preserve the acceptance flow. No external GIF search API.
+- Use the existing image/attachment picker; no dedicated GIF button. The inline image link downloads the original GIF; old/large attachments preserve the acceptance flow. No external GIF search API.

@@ -59,8 +59,9 @@ with sync_playwright() as p:
     expect(b.locator('.message-bubble').filter(has_text='Trusted history')).to_be_visible()
     # Both clients must negotiate GIF support and preserve the animated bytes.
     gif=base64.b64decode('R0lGODlhAwACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADwAAACwAAAAAAwACAAAIBgABCBwYEAAh+QQBDwABACwAAAAAAwACAIEAAP8AAAAAAAAAAAAIBgABCBwYEAA7')
-    expect(a.get_by_role('button',name='Choose a GIF')).to_be_enabled(timeout=15000)
-    a.locator('input[accept="image/gif,.gif"]').set_input_files({'name':'animation.gif','mimeType':'image/gif','buffer':gif})
+    expect(a.get_by_role('button',name='Choose a GIF')).to_have_count(0)
+    expect(a.get_by_role('button',name='Choose an image')).to_be_enabled(timeout=15000)
+    a.locator('input[accept="image/*"]').set_input_files({'name':'animation.gif','mimeType':'image/gif','buffer':gif})
     for page in (a,b):
         image=page.get_by_alt_text('Shared GIF')
         expect(image).to_be_visible(timeout=25000)

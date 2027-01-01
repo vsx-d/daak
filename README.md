@@ -40,7 +40,7 @@ Open `http://127.0.0.1:17689` on each device running the helper. Choose a userna
 
 ## GIFs in chats
 
-Select the GIF button beside the image and attachment buttons to send a GIF file from your device. Animated GIFs under 2 MB play directly in chats between mutually saved and verified contacts using current Daak clients. The original animated bytes are stored on-device with chat history; no GIF provider or third-party catalog is used. Other contacts and older clients use the normal consent-based file transfer. Larger GIFs remain ordinary attachments, with disk-streamed reception. Animation dimensions, frame count and decoded pixel workload are bounded.
+Use the image or attachment button to send a GIF file from your device. Animated GIFs under 2 MB play directly in chats between mutually saved and verified contacts using current Daak clients. The original animated bytes are stored on-device with chat history; no GIF provider or third-party catalog is used. Other contacts and older clients use the normal consent-based file transfer. Larger GIFs remain ordinary attachments, with disk-streamed reception. Animation dimensions, frame count and decoded pixel workload are bounded.
 
 ## Voice calls
 
