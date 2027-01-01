@@ -3,6 +3,7 @@
 import Peer, { type PeerJSOption } from "peerjs";
 import type { PairCredential } from "./rendezvous";
 import type { NostrTransport } from "./nostr-transport";
+import { LAN_MODE } from "./lan";
 
 export const PRESENCE_LABEL = "ghostlink-presence-v1";
 export const DEFAULT_LABEL = "daak-chat-v1";
@@ -33,7 +34,7 @@ export class SignalingManager {
   private pairs: PairCredential[] = [];
   // Test-only modes never contact public services.
   readonly enabled = import.meta.env.MODE !== "simulation" && import.meta.env.MODE !== "integration";
-  readonly nostrOnly = import.meta.env.MODE === "nostr-integration";
+  readonly nostrOnly = LAN_MODE || import.meta.env.MODE === "nostr-integration";
   get ready() { return this.usable; }
   constructor(
     private incoming: (raw: SignalConnection) => void,

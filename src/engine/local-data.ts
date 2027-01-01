@@ -36,7 +36,7 @@ export const cleanStoredMessage = (v: unknown): Message | undefined => {
        !m.id.endsWith(":"+m.callEvent)||m.image)return;
     return {id:m.id,text:m.text,at:m.at,direction:m.direction!,callEvent:m.callEvent};
   }
-  return { id: m.id, text: m.text, at: m.at, direction: m.direction!, ...(m.seen === true ? {seen:true} : {}), ...(m.image && Number.isInteger(m.image.size) && m.image.size > 0 && m.image.size < 2_000_000 && /^image\/(jpeg|png|webp)$/.test(m.image.mime) ? {image: m.image} : {}) };
+  return { id: m.id, text: m.text, at: m.at, direction: m.direction!, ...(m.seen === true ? {seen:true} : {}), ...(m.image && Number.isInteger(m.image.size) && m.image.size > 0 && m.image.size < 2_000_000 && /^image\/(jpeg|png|webp|gif)$/.test(m.image.mime) ? {image: m.image} : {}) };
 };
 export function readProfile(): Profile {
   try {

@@ -1,5 +1,6 @@
 import { VoiceCallController } from "./voice";
 import { NotificationCenter } from "../notifications";
+import { LAN_MODE, LanDiscovery, type NearbyPeer } from "./lan";
 import { parseContactCard, signedContactLink } from "./contact-card";
 import { INLINE_MAX, rasterImage } from "./images";
 import {
@@ -69,6 +70,7 @@ type Link = {
   pairOffered?: string;
   remoteAutoEligible?: boolean;
   inlineSupported?: boolean;
+  gifSupported?: boolean;
   seenSent?: Set<string>;
   photo?: {id:string; size:number; mime:string; bytes:Uint8Array; offset:number; timer:ReturnType<typeof setTimeout>};
   photoSending?: string;
@@ -214,6 +216,28 @@ export class DaakEngine {
   private presenceGeneration = 0;
   private presenceChecking = false;
   private notifications = new NotificationCenter(()=>this.emit());
+  private lanDiscovery=LAN_MODE?new LanDiscovery():undefined;
+  private nearby:NearbyPeer[]=[];
+  private lanLast=0;
+  private lanChecking=false;
+  private refreshNearby(){
+    const route=this.routeId(),name=this.profile.name;
+    if(!this.lanDiscovery||!route||!name||this.disposed||this.lanChecking||Date.now()-this.lanLast<2000)return;
+    this.lanChecking=true;this.lanLast=Date.now();
+    void this.lanDiscovery.list(route,name).catch(()=>[]).then(peers=>{
+      if(this.disposed||route!==this.routeId())return;
+      if(JSON.stringify(this.nearby)!==JSON.stringify(peers)){this.nearby=peers;this.emit();}
+    }).finally(()=>{this.lanChecking=false;});
+  }
+  async connectNearby(route:string){
+    if(!LAN_MODE||!this.nearby.some(p=>p.route===route)||route===this.routeId())throw Error("Nearby device is no longer available.");
+    if(isPermanent(route)!==(this.identity.mode==="permanent"))await this.setMode(isPermanent(route)?"permanent":"temporary");
+    const existing=this.find(route);
+    if(existing)return existing.view.id;
+    const saved=this.contacts.find(c=>c.id===route);
+    const s=this.make(route,false,saved?.pub);
+    this.resumeAuto(route);this.dial(s,false);return s.view.id;
+  }
   constructor() {
     try {
       const paused: unknown = JSON.parse(localStorage.getItem(AUTO_PAUSED) || "[]");
@@ -236,6 +260,7 @@ export class DaakEngine {
     return {
       call: this.voice.view,
       notifications: this.notifications.state,
+      lan:LAN_MODE,nearby:[...this.nearby],
       identity: { ...this.identity },
       profile: { ...this.profile },
       storageError: this.storageError,
@@ -263,6 +288,7 @@ export class DaakEngine {
   }
   private options(): PeerJSOption {
     const base = util.defaultConfig;
+    if(LAN_MODE)return {config:{iceServers:[],iceTransportPolicy:"all"}};
     // The integration build uses a loopback-only PeerServer and actual WebRTC.
     // Normal builds continue to use the public PeerJS signaling service.
     if (import.meta.env.MODE === "integration" || import.meta.env.MODE === "nostr-integration" || import.meta.env.MODE === "hybrid-integration" || import.meta.env.MODE === "hybrid-simulation") {
@@ -371,6 +397,7 @@ export class DaakEngine {
     }
   };
   private offline=()=>{
+    if(LAN_MODE){this.refreshNearby();return;}
     this.identity.status="offline";
     this.presenceGeneration++;
     for (const close of this.probes.values()) close();
@@ -379,7 +406,7 @@ export class DaakEngine {
     this.emit();
   };
   private online = () => {
-    if (navigator.onLine === false) return;
+    if ((!LAN_MODE && navigator.onLine === false)) return;
     if((this.peer?.open&&!this.peer.disconnected)||this.signal.ready){this.identity.status="online";this.identity.error=undefined;this.emit();}
     if (this.profile.name) this.signal.warm();
     if ((!this.peer?.open || this.peer.disconnected) && !this.signal.nostrOnly) this.scheduleSignal(true);
@@ -477,6 +504,7 @@ export class DaakEngine {
     this.nostrProbeMissAt.clear();
     this.lastPresenceAt=0;
     this.autoAttempt.clear();
+    this.lanLast=0;this.refreshNearby();
     if (this.profile.name) this.signal.retry();
     if(this.presencePeer?.disconnected&&!this.presencePeer.destroyed)try{this.presencePeer.reconnect();}catch{/* retry on main reopen */}
     this.refreshPresence(true);
@@ -498,6 +526,7 @@ export class DaakEngine {
     const route = this.routeId();
     if (!route) return;
     this.signal.configure(route, this.options().config);
+    this.lanLast=0;this.refreshNearby();
     this.syncPairs();
     if (this.profile.name) this.signal.warm();
     if (this.signal.ready) {
@@ -755,7 +784,7 @@ export class DaakEngine {
   private maybeAuto(id: string, explicit = false) {
     const own = this.privateIdentity?.id;
     const c = this.contacts.find(c => c.id === id);
-    if (!own || !c || navigator.onLine === false ||
+    if (!own || !c || (!LAN_MODE && navigator.onLine === false) ||
         (explicit ? !this.openIntents.has(id) || !this.canTrust(id,c.pub) : own >= id || !this.canAuto(id)) ||
         ((!this.peer?.open || this.peer.disconnected) && !this.signal.ready && !this.signal.pairAvailable(id)) ||
         this.live().length >= MAX_SESSIONS ||
@@ -1160,6 +1189,7 @@ export class DaakEngine {
     const owner: FileOwner = {
       id: raw.connectionId,
       local: false,
+      lan: LAN_MODE && raw.transport==="nostr",
       pc: raw.peerConnection,
       send: (d) => raw.send(d),
     };
@@ -1700,7 +1730,7 @@ export class DaakEngine {
         }
         r.attempt++;
         if (r.local) this.dial(s, true); // BroadcastChannel discovery precedes local recovery.
-        else if (navigator.onLine === false) this.scheduleRecovery(s);
+        else if ((!LAN_MODE && navigator.onLine === false)) this.scheduleRecovery(s);
         else this.probeRecovery(s, r);
       },
       s.view.incoming
@@ -1759,7 +1789,7 @@ export class DaakEngine {
   }
   private probeRecovery(s: Session, r: NonNullable<Session["recovery"]>) {
     if (s.recoveryProbe || s.view.incoming || s.link || s.recovery !== r) return;
-    if (Date.now() >= r.until || navigator.onLine === false) { this.scheduleRecovery(s); return; }
+    if (Date.now() >= r.until || (!LAN_MODE && navigator.onLine === false)) { this.scheduleRecovery(s); return; }
     let raw: SignalConnection | undefined;
     let done = false, token = 0;
     let timer: ReturnType<typeof setTimeout>;
@@ -1780,7 +1810,7 @@ export class DaakEngine {
         if (s.recovery === r && !s.link && !this.disposed) this.scheduleRecovery(s);
         return;
       }
-      if (!verified || navigator.onLine === false) {
+      if (!verified || (!LAN_MODE && navigator.onLine === false)) {
         this.scheduleRecovery(s);
         return;
       }
@@ -1898,6 +1928,7 @@ export class DaakEngine {
       this.pauseAuto(s.view.remoteId);
       if (LIVE.has(s.view.state)) this.disconnect(id);
       clearTimeout(s.typingTimer);
+      s.files.dismiss();
       this.sessions.delete(id);
       this.deletedRows.add(id);
       this.persistHistory();
@@ -2084,7 +2115,7 @@ export class DaakEngine {
   private sendCapabilities(s: Session) {
     const l=s.link;
     if(l) {
-      this.sendExtension(s,{gl:"daak-cap-v2",saved:this.saved(s,l),inline:true,
+      this.sendExtension(s,{gl:"daak-cap-v2",saved:this.saved(s,l),inline:true,gif:true,
         rendezvous:this.signal.enabled,voice:VoiceCallController.supported(),automatic:l.verified && this.canTrust(s.view.remoteId,l.remoteHello?.pub)});
       this.negotiatePair(s,l);
     }
@@ -2098,7 +2129,7 @@ export class DaakEngine {
   }
   private async sendPhoto(s: Session,l: Link,file: File) {
     const blob=await rasterImage(file);
-    if(!blob || !this.canInline(s,l) || l.photoSending) return false;
+    if(!blob || !this.canInline(s,l) || l.photoSending || (blob.type==="image/gif"&&!l.gifSupported)) return false;
     const id=randomHex();
     if(!this.reservePhoto(l,id,blob.size)) return false;
     l.photoSending=id;
@@ -2111,7 +2142,7 @@ export class DaakEngine {
         if(!this.canInline(s,l)) throw Error("Connection changed");
         l.owner.send({gl:"daak-photo-chunk-v1",id,offset:i,data:btoa(String.fromCharCode(...data.slice(i,i+16384)))});
       }
-      l.pendingPhoto={id,text:"Photo",at:Date.now(),direction:"out",image:{size:blob.size,mime:blob.type}};
+      l.pendingPhoto={id,text:blob.type==="image/gif"?"GIF":"Photo",at:Date.now(),direction:"out",image:{size:blob.size,mime:blob.type}};
       l.owner.send({gl:"daak-photo-end-v1",id});
       // A photo appears in sent history only after the receiver validates and stores it.
       l.photoTimer=setTimeout(()=>{if(l.photoSending===id){l.photoSending=undefined;void removeImage(s.view.id,id);s.view.error="Photo was not confirmed by the other device.";this.emit();}},30000);
@@ -2135,7 +2166,7 @@ export class DaakEngine {
       return;
     }
     if(d.gl==="daak-photo-start-v1") {
-      if(l.photo || s.view.messages.some(m=>m.id===id) || typeof d.size!=="number" || !Number.isInteger(d.size) || d.size<=0 || d.size>=INLINE_MAX || typeof d.mime!=="string" || !/^image\/(jpeg|png|webp)$/.test(d.mime) || !this.reservePhoto(l,id,d.size)) return;
+      if(l.photo || s.view.messages.some(m=>m.id===id) || typeof d.size!=="number" || !Number.isInteger(d.size) || d.size<=0 || d.size>=INLINE_MAX || typeof d.mime!=="string" || !/^image\/(jpeg|png|webp|gif)$/.test(d.mime) || (d.mime==="image/gif"&&!l.gifSupported) || !this.reservePhoto(l,id,d.size)) return;
       l.photo={id,size:d.size,mime:d.mime,bytes:new Uint8Array(d.size),offset:0,timer:setTimeout(()=>{if(l.photo?.id===id)l.photo=undefined;},25000)};
       return;
     }
@@ -2156,7 +2187,7 @@ export class DaakEngine {
         if(!blob || blob.type!==p.mime || !this.canInline(s,l)) return;
         await saveImage(s.view.id,id,blob);
         if(!this.canInline(s,l)) {void removeImage(s.view.id,id);return;}
-        s.view.messages=[...s.view.messages,{id,text:"Photo",at:Date.now(),direction:"in" as const,image:{size:p.size,mime:p.mime}}].slice(-400);
+        s.view.messages=[...s.view.messages,{id,text:p.mime==="image/gif"?"GIF":"Photo",at:Date.now(),direction:"in" as const,image:{size:p.size,mime:p.mime}}].slice(-400);
         this.persistHistory(); this.sendExtension(s,{gl:"daak-photo-ok-v1",id}); this.notifications.notify("photo",s.view.id); this.emit();
       } catch { s.view.error="Could not save incoming photo.";this.emit(); }
     }
@@ -2228,6 +2259,7 @@ export class DaakEngine {
     if (d.gl === "daak-cap-v2") {
       l.remoteSaved = l.verified && d.saved === true;
       l.inlineSupported = d.inline === true;
+      l.gifSupported = d.gif === true;
       s.view.voiceSupported=d.voice===true&&VoiceCallController.supported();
       l.remotePair = d.rendezvous === true;
       l.remotePairAuto = l.verified && l.remoteSaved && d.automatic === true;
@@ -2376,8 +2408,10 @@ export class DaakEngine {
       if (
         l.owner.pc &&
         ["connected", "completed"].includes(l.owner.pc.iceConnectionState)
-      )
+      ) {
         route = relayProtocol.selectedRoute(await l.owner.pc.getStats());
+        if(route==="direct"&&l.owner.lan)route="local";
+      }
     } catch {
       /* conservative */
     }
@@ -2412,12 +2446,15 @@ export class DaakEngine {
   ) {
     const s = this.sessions.get(id),
       l = s?.link;
-    if (!s || !l) return;
+    if (!s) return;
+    if(action==="dismiss"){s.files.dismiss();return;}
+    if(!l)return;
     if (action === "accept") await this.refreshRoute(s, l);
     if (s.link === l) s.files[action]();
   }
   private tick() {
     const now = performance.now();
+    this.refreshNearby();
     for (const s of this.live()) {
       const l = s.link;
       if (!l || s.view.state !== "connected") continue;
@@ -2550,7 +2587,7 @@ export class DaakEngine {
   private startPresence() {
     if (this.disposed) return;
     if (!this.presenceTimer) this.presenceTimer = setInterval(() => this.startPresence(), 15000);
-    if (navigator.onLine === false) return;
+    if ((!LAN_MODE && navigator.onLine === false)) return;
     if (this.profile.name) this.signal.warm();
     if(this.presencePeer?.destroyed)this.presencePeer=undefined;
     if(this.presencePeer?.disconnected&&!this.presencePeer.destroyed)try{this.presencePeer.reconnect();}catch{/* Nostr fallback remains available */}
@@ -2596,7 +2633,7 @@ export class DaakEngine {
   }
   refreshPresence(force = false, target?: string) {
     if (target) this.presenceTargets.add(target);
-    if (this.disposed || navigator.onLine === false || (!this.presencePeer?.open && !this.signal.ready && ![...this.presenceTargets].some(id=>this.signal.pairAvailable(id))) || !this.presenceChecking) return;
+    if (this.disposed || (!LAN_MODE && navigator.onLine === false) || (!this.presencePeer?.open && !this.signal.ready && ![...this.presenceTargets].some(id=>this.signal.pairAvailable(id))) || !this.presenceChecking) return;
     if(this.probes.size){
       if(force && !target) this.presenceRefreshPending=true;
       // Give a returning direct peer a slot ahead of cold lookups. Cancel
@@ -2749,7 +2786,7 @@ export class DaakEngine {
       if (s.link?.open && s.view.state === "connected") {
         try { s.link.owner.send({ gl: "daak-away-v1" }); } catch { /* closed */ }
       }
-      this.detach(s);
+      this.detach(s);s.files.dismiss();
     }
     this.sessions.clear();
     this.closePresence();

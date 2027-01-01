@@ -27,11 +27,11 @@ function selectedRoute(stats){
  }
  return unknown?"unknown":"direct";
 }
-function budget(local=false){
+function budget(local=false,lan=false){
  let route=local?"local":"unknown",everRelay=false,used=0;
  const accepted=new Set();
  const restricted=()=>everRelay||route==="unknown"||route==="relay";
- const remaining=()=>restricted()?Math.max(0,RELAY_SESSION_MAX-used):DIRECT_FILE_MAX;
+ const remaining=()=>restricted()?Math.max(0,RELAY_SESSION_MAX-used):(lan?2_000_000_000:DIRECT_FILE_MAX);
  return {
   setRoute(next){route=["direct","relay","local"].includes(next)?next:"unknown";if(route==="relay")everRelay=true},
   remaining, restricted,

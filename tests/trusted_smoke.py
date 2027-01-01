@@ -1,5 +1,6 @@
 """Mutual saved contacts: no prompt, one row, restart, opt-out."""
 import os
+import base64
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 BASE=os.environ.get('DAAK_NETWORK_TEST_URL','http://127.0.0.1:4174')
@@ -56,8 +57,18 @@ with sync_playwright() as p:
     a.get_by_role('textbox',name='Write a message').fill('Trusted history')
     a.get_by_role('button',name='Send message').click()
     expect(b.locator('.message-bubble').filter(has_text='Trusted history')).to_be_visible()
+    # Both clients must negotiate GIF support and preserve the animated bytes.
+    gif=base64.b64decode('R0lGODlhAwACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADwAAACwAAAAAAwACAAAIBgABCBwYEAAh+QQBDwABACwAAAAAAwACAIEAAP8AAAAAAAAAAAAIBgABCBwYEAA7')
+    expect(a.get_by_role('button',name='Choose a GIF')).to_be_enabled(timeout=15000)
+    a.locator('input[accept="image/gif,.gif"]').set_input_files({'name':'animation.gif','mimeType':'image/gif','buffer':gif})
+    for page in (a,b):
+        image=page.get_by_alt_text('Shared GIF')
+        expect(image).to_be_visible(timeout=25000)
+        assert image.evaluate('async el => (await (await fetch(el.src)).blob()).type')=='image/gif'
+        assert image.evaluate('async el => Array.from(new Uint8Array(await (await fetch(el.src)).arrayBuffer()))')==list(gif)
     a.reload()
     chat(a,'Bob');chat(b,'Alice')
+    expect(a.get_by_alt_text('Shared GIF')).to_be_visible()
     expect(a.locator('.message-bubble').filter(has_text='Trusted history')).to_be_visible()
     expect(b.locator('.message-bubble').filter(has_text='Trusted history')).to_be_visible()
     a.get_by_role('button',name='End session').click()

@@ -1,5 +1,6 @@
 import type { CallView } from "./voice";
 import type { NotificationState } from "../notifications";
+import type { NearbyPeer } from "./lan";
 export type Mode = "temporary" | "permanent";
 export type ConnectionState =
   | "connecting"
@@ -40,6 +41,7 @@ export interface Transfer {
   direction: string;
   rate: number;
   blob: Blob | null;
+  storage?: "disk" | "memory";
   reason: string;
 }
 export interface FileView {
@@ -88,6 +90,8 @@ export interface IdentityView {
 export interface EngineSnapshot {
   call?: CallView;
   notifications: NotificationState;
+  lan: boolean;
+  nearby: NearbyPeer[];
   identity: IdentityView;
   profile: { name: string; avatar?: string };
   storageError?: string;

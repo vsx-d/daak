@@ -88,7 +88,7 @@ const time = (ms: number) =>
     minute: "2-digit",
   }).format(ms);
 const size = (n: number) =>
-  n >= 1e6
+  n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6
     ? `${(n / 1e6).toFixed(1)} MB`
     : n >= 1000
       ? `${(n / 1000).toFixed(1)} KB`
@@ -215,8 +215,8 @@ function Modal({
     </dialog>
   );
 }
-function FooterState({status,onRetry}:{status:string;onRetry:()=>void}){
-  return <div className="network-state"><span className="network-label">{status==="online"?<Wifi size={15}/>:<WifiOff size={15}/>}<span>{status==="online"?"Online":status==="starting"?"Connecting…":"Network offline"}</span></span><IconButton label="Force refresh connections" className="network-refresh" onClick={onRetry}><RefreshCw size={15}/></IconButton></div>;
+function FooterState({status,onRetry,lan=false}:{lan?:boolean;status:string;onRetry:()=>void}){
+  return <div className="network-state"><span className="network-label">{status==="online"?<Wifi size={15}/>:<WifiOff size={15}/>}<span>{status==="online"?(lan?"LAN online":"Online"):status==="starting"?"Connecting…":lan?"LAN offline":"Network offline"}</span></span><IconButton label="Force refresh connections" className="network-refresh" onClick={onRetry}><RefreshCw size={15}/></IconButton></div>;
 }
 // Calls follow the app, not the selected chat. Ringing is deliberately
 // interruptive; an accepted call becomes a compact nonmodal control strip.
@@ -305,6 +305,7 @@ function Composer({ session }: { session: SessionView }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
+  const gifRef = useRef<HTMLInputElement>(null);
   const allowed = session.state === "connected";
   const send = () => {
     const source = inputRef.current?.getBoundingClientRect();
@@ -389,6 +390,14 @@ function Composer({ session }: { session: SessionView }) {
             >
               <ImageIcon size={21} />
             </IconButton>
+            <IconButton
+              label="Choose a GIF"
+              className="gif-button"
+              disabled={!allowed || !session.files?.available}
+              onClick={() => gifRef.current?.click()}
+            >
+              <span aria-hidden="true">GIF</span>
+            </IconButton>
             <input
               hidden
               type="file"
@@ -408,6 +417,13 @@ function Composer({ session }: { session: SessionView }) {
                 const f = e.target.files?.[0];
                 if (f) void engine.offerFile(session.id, f);
                 e.target.value = "";
+              }}
+            />
+            <input hidden type="file" accept="image/gif,.gif" ref={gifRef}
+              onChange={(e) => {
+                const f=e.target.files?.[0];
+                if(f)void engine.offerFile(session.id,f);
+                e.target.value="";
               }}
             />
           </div>
@@ -446,7 +462,7 @@ function TransferCard({
 }) {
   const t = view.state;
   if (!t) return null;
-  const active = ["sending", "receiving", "offered", "incoming"].includes(
+  const active = ["sending", "receiving", "offered", "incoming","preparing"].includes(
     t.phase,
   );
   const percent = t.size
@@ -478,7 +494,7 @@ function TransferCard({
               ? "Incoming file"
               : t.phase === "offered"
                 ? "Waiting for acceptance"
-                : t.phase}
+                : t.phase==="preparing"?"Preparing storage":t.phase==="receiving"&&t.storage==="disk"?"Writing to disk":t.phase}
           </small>
         </div>
       </div>
@@ -540,10 +556,11 @@ function TransferCard({
     </div>
   );
 }
-function InlinePhoto({session,id}:{session:string;id:string}) {
+function InlinePhoto({session,id,mime}:{session:string;id:string;mime:string}) {
   const [url,setUrl]=useState("");
   useEffect(()=>{let active=true,objectUrl="";void getImage(session,id).then(blob=>{if(active&&blob){objectUrl=URL.createObjectURL(blob);setUrl(objectUrl);}}).catch(()=>{});return()=>{active=false;if(objectUrl)URL.revokeObjectURL(objectUrl);};},[session,id]);
-  return url?<a className="inline-photo-link" href={url} download="daak-photo"><img className="inline-photo" src={url} alt="Shared photo" loading="lazy"/></a>:<span>Photo unavailable on this device</span>;
+  const gif=mime==="image/gif";
+  return url?<a className="inline-photo-link" href={url} download={gif?"daak-animation.gif":"daak-photo"}><img className="inline-photo" src={url} alt={gif?"Shared GIF":"Shared photo"} loading="lazy"/></a>:<span>{gif?"GIF":"Photo"} unavailable on this device</span>;
 }
 const MessageTimeline=memo(function MessageTimeline({session}:{session:SessionView}){
   const lastOut=[...session.messages].reverse().find(m=>m.direction==="out"&&!m.callEvent);
@@ -553,7 +570,7 @@ const MessageTimeline=memo(function MessageTimeline({session}:{session:SessionVi
       <span>{m.text}</span><time dateTime={new Date(m.at).toISOString()}>{time(m.at)}</time>
     </div>:
     <div className={`message-row ${m.direction}`} key={m.id} data-read-id={m.direction==="in"?m.id:undefined}>
-    <div className="message-group"><div className={`message-bubble ${m.image?"photo-bubble":""}`}>{m.image?<InlinePhoto session={session.id} id={m.id}/>:m.text}</div>
+    <div className="message-group"><div className={`message-bubble ${m.image?"photo-bubble":""}`}>{m.image?<InlinePhoto session={session.id} id={m.id} mime={m.image.mime}/>:m.text}</div>
     <span className="message-time">{time(m.at)}{m.id===lastOut?.id&&m.seen&&<span className="seen-label">Seen</span>}</span></div>
   </div>)}</>;
 },(a,b)=>a.session.id===b.session.id&&a.session.messages===b.session.messages);
@@ -1972,6 +1989,16 @@ export function App() {
                 </button>
               </div>
             )}
+            {snap.lan&&view==="chats"&&<section className="lan-nearby" aria-label="Nearby devices">
+              <h3>Nearby on your LAN</h3>
+              {snap.nearby.length?snap.nearby.filter(p=>p.name.toLowerCase().includes(search.toLowerCase())).map(p=><button
+                key={p.route} type="button" className="chat-row"
+                onClick={()=>void engine.connectNearby(p.route).then(id=>{setView("chats");select(id);}).catch(e=>setError(e.message))}>
+                <Avatar name={p.name}/>
+                <div className="chat-row-content"><strong>{p.name}</strong><small>Nearby · identity unverified</small></div>
+                <ChevronRight size={16}/>
+              </button>):<p>Searching for Daak on this Wi-Fi…</p>}
+            </section>}
           </div>
           <div className="sidebar-actions">
             <button
@@ -2009,6 +2036,7 @@ export function App() {
             </div>
             <FooterState
               status={snap.identity.status}
+              lan={snap.lan}
               onRetry={() => engine.retrySignaling()}
             />
           </footer>

@@ -9,17 +9,17 @@ const encode=b=>{const a=new Uint8Array(b);return typeof a.toBase64==="function"
 const decode=s=>{if(typeof Uint8Array.fromBase64==="function")return Uint8Array.fromBase64(s);
  const raw=atob(s),a=new Uint8Array(raw.length);for(let i=0;i<a.length;i++)a[i]=raw.charCodeAt(i);return a};
 const makeId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
-function create({send,change=()=>{},notify=()=>{},now=()=>Date.now(),accounting=null}){
+function create({send,change=()=>{},notify=()=>{},now=()=>Date.now(),accounting=null,sinkOpen=(size)=>root.GLFileSink.open(size),receiveLimit=()=>root.GLFileSink.limit(false)}){
  let connection=null,supported=false,peerLimit=50_000_000,active=null,result=null,clock=null;
  const availableBytes=()=>accounting?.remaining()??LIMIT;
- const maxFile=()=>Math.min(peerLimit,availableBytes());
+ const maxFile=()=>Math.min(LIMIT,peerLimit,availableBytes());
  const reserve=s=>!accounting||accounting.reserve(s.id,s.size);
  function view(){
   const s=active||result;
   const elapsed=s?.started?Math.max(0.25,(now()-s.started)/1000):0;
   return {available:!!connection&&supported&&!active&&!result?.blob&&availableBytes()>0,connected:!!connection,supported,max:maxFile(),
     state:s?{id:s.id,name:s.name,size:s.size,bytes:s.bytes,phase:s.phase,direction:s.direction,
-      rate:elapsed?s.bytes/elapsed:0,blob:s.blob||null,reason:s.reason||""}:null};
+      rate:elapsed?s.bytes/elapsed:0,blob:s.blob||null,storage:s.storage,reason:s.reason||""}:null};
  }
  function emit(){change(view())}
  function wire(d){if(!connection)throw Error("Disconnected");send(connection,d)}
@@ -27,20 +27,21 @@ function create({send,change=()=>{},notify=()=>{},now=()=>Date.now(),accounting=
  function touch(s){
   clearTimeout(clock);clock=setTimeout(()=>{if(active===s){safeWire({gl:"file-cancel",id:s.id});finish(s,"failed","Transfer timed out.")}},TIMEOUT);
  }
- function finish(s,phase,reason="",blob=null){
+ function dropResult(){const old=result;result=null;void Promise.resolve(old?.cleanup?.()).catch(()=>{})}
+ function finish(s,phase,reason="",blob=null,cleanup){
   if(active!==s)return;
   clearTimeout(clock);active=null;
-  result={id:s.id,name:s.name,size:s.size,bytes:s.bytes,phase,direction:s.direction,started:s.started,reason,blob};
-  s.file=null;s.chunks=null;s.inflight?.clear();emit();
+  result={id:s.id,name:s.name,size:s.size,bytes:s.bytes,phase,direction:s.direction,started:s.started,reason,blob,cleanup,storage:s.storage};
+  s.file=null;if(phase!=="complete"&&s.sink)void s.sink.abort().catch(()=>{});s.sink=null;s.inflight?.clear();emit();
  }
  function connect(c){
-  disconnect();connection=c;supported=false;peerLimit=50_000_000;emit();safeWire({gl:"file-cap",v:1,max:LIMIT});
+  disconnect();connection=c;supported=false;peerLimit=50_000_000;emit();safeWire({gl:"file-cap",v:1,max:receiveLimit()});
  }
  function disconnect(){
   if(active)finish(active,"failed","Connection closed.");
   connection=null;supported=false;emit();
  }
- function dismiss(){if(!active){result=null;emit()}}
+ function dismiss(){if(!active){dropResult();emit()}}
  function cancel(){
   const s=active;if(!s)return;
   safeWire({gl:"file-cancel",id:s.id});finish(s,"cancelled","Transfer cancelled.");
@@ -49,12 +50,16 @@ function create({send,change=()=>{},notify=()=>{},now=()=>Date.now(),accounting=
   const s=active;if(s?.phase!=="incoming")return;
   safeWire({gl:"file-decline",id:s.id});finish(s,"declined","File declined.");
  }
- function accept(){
+ async function accept(){
   const s=active;if(s?.phase!=="incoming")return;
+  s.phase="preparing";touch(s);emit();
+  let sink;try{sink=await sinkOpen(s.size)}catch(e){if(active===s){safeWire({gl:"file-decline",id:s.id});finish(s,"failed",e?.message||"Could not open disk storage.")}return}
+  if(active!==s){await sink.abort();return}
+  s.sink=sink;s.storage=sink.storage;
   if(!reserve(s)){safeWire({gl:"file-decline",id:s.id});return finish(s,"declined","Relay session file budget reached.")}
-  s.phase="receiving";s.started=now();s.chunks=new Array(s.total);touch(s);emit();
+  s.phase="receiving";s.started=now();s.receivedNext=0;s.writtenNext=0;s.pending=0;s.writing=Promise.resolve();touch(s);emit();
   if(!safeWire({gl:"file-accept",id:s.id}))return finish(s,"failed","Connection closed.");
-  if(!s.total)completeReceive(s);
+  if(!s.total)void completeReceive(s);
  }
  function offer(file){
   if(availableBytes()===0)return notify("Relay session file budget reached.");
@@ -63,7 +68,7 @@ function create({send,change=()=>{},notify=()=>{},now=()=>Date.now(),accounting=
   if(file.size>maxFile())return notify("This peer or remaining session budget accepts a maximum of "+(maxFile()/1e6).toFixed(maxFile()%1e6?2:0)+" MB.");
   const s=active={id:makeId(),name:safeName(file.name),size:file.size,bytes:0,total:Math.ceil(file.size/CHUNK),file,
     phase:"offered",direction:"out",inflight:new Map(),next:0,pumping:false,started:0};
-  result=null;touch(s);emit();
+  dropResult();touch(s);emit();
   if(!safeWire({gl:"file-offer",id:s.id,name:s.name,size:s.size}))finish(s,"failed","Connection closed.");
  }
  async function pump(s){
@@ -80,23 +85,24 @@ function create({send,change=()=>{},notify=()=>{},now=()=>Date.now(),accounting=
   }catch{if(active===s){safeWire({gl:"file-cancel",id:s.id});finish(s,"failed","Could not read or send file.")}}
   finally{s.pumping=false}
  }
- function completeReceive(s){
-  if(active!==s)return;
-  // Never interpret received data as executable content. Download is a user action.
-  let blob;try{blob=new Blob(s.chunks,{type:"application/octet-stream"})}catch{safeWire({gl:"file-cancel",id:s.id});return finish(s,"failed","Not enough browser memory to finish this file.")}
-  if(blob.size!==s.size){safeWire({gl:"file-cancel",id:s.id});return finish(s,"failed","File size mismatch.")}
-  if(!safeWire({gl:"file-done",id:s.id,size:s.size}))return finish(s,"failed","Connection closed before confirmation.");
-  finish(s,"complete","File received.",blob);
+ async function completeReceive(s){
+  try{
+   const finished=await s.sink.complete();
+   if(active!==s){await finished.cleanup();return}
+   if(finished.blob.size!==s.size){await finished.cleanup();safeWire({gl:"file-cancel",id:s.id});return finish(s,"failed","File size mismatch.")}
+   if(!safeWire({gl:"file-done",id:s.id,size:s.size})){await finished.cleanup();return finish(s,"failed","Connection closed before confirmation.")}
+   finish(s,"complete","File received.",finished.blob,finished.cleanup);
+  }catch(e){if(active===s){safeWire({gl:"file-cancel",id:s.id});finish(s,"failed",e?.message||"Could not finish writing the file.")}}
  }
  function message(c,d){
   if(c!==connection||typeof d?.gl!=="string"||!d.gl.startsWith("file-"))return false;
   if(d.gl==="file-cap"&&d.v===1){supported=true;peerLimit=Number.isSafeInteger(d.max)&&d.max>0?Math.min(LIMIT,d.max):50_000_000;emit();return true}
   if(!supported||!idOk(d.id))return true;
   if(d.gl==="file-offer"){
-   if(active||result?.blob||!Number.isSafeInteger(d.size)||d.size<0||d.size>availableBytes()||availableBytes()===0||typeof d.name!=="string"||d.name.length>180){
+   if(active||result?.blob||!Number.isSafeInteger(d.size)||d.size<0||d.size>Math.min(receiveLimit(),availableBytes())||availableBytes()===0||typeof d.name!=="string"||d.name.length>180){
     safeWire({gl:"file-decline",id:d.id});return true;
    }
-   result=null;active={id:d.id,name:safeName(d.name),size:d.size,total:Math.ceil(d.size/CHUNK),bytes:0,
+   dropResult();active={id:d.id,name:safeName(d.name),size:d.size,total:Math.ceil(d.size/CHUNK),bytes:0,
     direction:"in",phase:"incoming",started:0};touch(active);emit();return true;
   }
   const s=active;if(s?.id!==d.id)return true;
@@ -110,12 +116,20 @@ function create({send,change=()=>{},notify=()=>{},now=()=>Date.now(),accounting=
    }
    const expected=Math.min(CHUNK,s.size-seq*CHUNK);
    if(d.data.length!==4*Math.ceil(expected/3)){cancel();return true}
-   if(s.chunks[seq]){safeWire({gl:"file-ack",id:s.id,seq});return true}
+   if(seq<s.writtenNext){safeWire({gl:"file-ack",id:s.id,seq});return true}
+   if(seq<s.receivedNext)return true; // already queued; ACK only after write
+   if(seq!==s.receivedNext||s.pending>=WINDOW){cancel();return true}
    let b;try{b=decode(d.data)}catch{cancel();return true}
    if(b.byteLength!==expected){cancel();return true}
-   s.chunks[seq]=b;s.bytes+=b.byteLength;touch(s);emit();
-   if(!safeWire({gl:"file-ack",id:s.id,seq}))finish(s,"failed","Connection closed.");
-   else if(s.bytes===s.size)completeReceive(s);
+   s.receivedNext++;s.pending++;
+   s.writing=s.writing.then(async()=>{
+    if(active!==s)return;
+    await s.sink.write(b);
+    if(active!==s)return;
+    s.pending--;s.writtenNext++;s.bytes+=b.byteLength;touch(s);emit();
+    if(!safeWire({gl:"file-ack",id:s.id,seq}))finish(s,"failed","Connection closed.");
+    else if(s.bytes===s.size)await completeReceive(s);
+   }).catch(e=>{if(active===s){safeWire({gl:"file-cancel",id:s.id});finish(s,"failed",e?.message||"Disk write failed.")}});
   }else if(d.gl==="file-ack"&&s.phase==="sending"){
    const n=s.inflight.get(d.seq);
    if(n!==undefined){s.inflight.delete(d.seq);s.bytes+=n;touch(s);emit();pump(s)}
@@ -126,7 +140,7 @@ function create({send,change=()=>{},notify=()=>{},now=()=>Date.now(),accounting=
  }
  function enforceLimit(){
   const s=active;if(!s)return;
-  if((["offered","incoming"].includes(s.phase)&&(s.size>availableBytes()||availableBytes()===0))||
+  if((["offered","incoming","preparing"].includes(s.phase)&&(s.size>availableBytes()||availableBytes()===0))||
    (["sending","receiving"].includes(s.phase)&&accounting?.overBudget())){
    safeWire({gl:"file-cancel",id:s.id});finish(s,"cancelled","Relay session file budget reached.");
   }

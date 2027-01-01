@@ -2,6 +2,7 @@
 // never chat groups. All GHOSTLINK data is targeted to a direct WebRTC peer.
 import { joinRoom, getRelaySockets, type Room, type DataPayload, type JsonValue } from "@trystero-p2p/nostr";
 import type { SignalConnection } from "./signaling";
+import { LAN_MODE, LAN_RELAY } from "./lan";
 import { PRESENCE_LABEL, DEFAULT_LABEL } from "./signaling";
 import { RESUME_PRESENCE_LABEL } from "./recovery";
 import { MAX_WARM_PAIRS, type PairCredential } from "./rendezvous";
@@ -173,15 +174,15 @@ export class NostrTransport {
     if (this.stopped || this.rooms.size >= MAX_ROOMS) throw Error("Too many discovery channels");
     const local = import.meta.env.MODE === "nostr-integration" || import.meta.env.MODE === "hybrid-integration" || import.meta.env.MODE === "hybrid-simulation";
     const room = joinRoom({
-      appId: "daak-ghostlink-nostr-v1",
+      appId: LAN_MODE ? "daak-ghostlink-lan-v1" : "daak-ghostlink-nostr-v1",
       // No separate persistent Trystero identity; GHOSTLINK authenticates its
       // own permanent key on the actual DTLS connection.
       identity: "none",
       maxUsers: pair ? 2 : 16,
       ...(pair ? { password: "daak-pair-password-v1:" + pair.secret } : {}),
       maxReceiveBytes: MAX_PACKET,
-      relayConfig: local ? { urls: ["ws://127.0.0.1:9001"], redundancy: 1 } : { redundancy: 3 },
-      rtcConfig: local ? { iceServers: [] } : this.rtcConfig,
+      relayConfig: LAN_RELAY ? {urls:[LAN_RELAY],redundancy:1} : local ? { urls: ["ws://127.0.0.1:9001"], redundancy: 1 } : { redundancy: 3 },
+      rtcConfig: LAN_MODE || local ? { iceServers: [] } : this.rtcConfig,
       ...(local ? { rtcPolyfill: (window as Window & { __testRtcPolyfill?: typeof RTCPeerConnection }).__testRtcPolyfill } : {}),
     }, pair ? "daak-private-pair-v1:" + pair.secret : "inbox:" + route);
     if (local) room.onError(e => console.warn("Nostr room error:", e.code, e.message));

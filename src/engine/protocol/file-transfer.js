@@ -1,12 +1,14 @@
 // Select the new dedicated binary channel only when both peers support it.
 // Old GHOSTLINK builds retain the original base64 protocol.
 window.GLFiles=(()=>{
- const {GLRelay,GLFilesLegacy,GLFileBinary,GLTransport}=window;
+ const {GLRelay,GLFilesLegacy,GLFileBinary,GLTransport,GLFileSink}=window;
  function create({send,change=()=>{},notify=()=>{}}){
   let c=null,t=null,budget=null,mode="waiting",remoteReady=null,localReady=false,timeout=null,remoteMax=200_000_000,pendingFrame=null;
   const accounting={remaining:()=>budget?.remaining()??GLRelay.DIRECT_FILE_MAX,reserve:(id,size)=>budget?budget.reserve(id,size):false,overBudget:()=>!!budget?.overBudget()};
-  const legacy=GLFilesLegacy.create({accounting,send:(owner,d)=>send(owner,d.gl==="file-cap"&&GLTransport.supported(owner)?{...d,binary:2}:d),change:()=>{if(mode==="legacy")emit()},notify});
-  const binary=GLFileBinary.create({accounting,change:()=>{if(mode==="binary")emit()},notify});
+  const localBinaryMax=()=>GLFileSink.limit(!!c?.lan);
+  const binarySendMax=()=>c?.lan?GLFileSink.LAN_MAX:GLRelay.DIRECT_FILE_MAX;
+  const legacy=GLFilesLegacy.create({accounting,send:(owner,d)=>send(owner,d.gl==="file-cap"&&GLTransport.supported(owner)?{...d,binary:2,binaryMax:localBinaryMax()}:d),change:()=>{if(mode==="legacy")emit()},notify});
+  const binary=GLFileBinary.create({accounting,receiveLimit:localBinaryMax,sendLimit:binarySendMax,change:()=>{if(mode==="binary")emit()},notify});
   function view(){
    const v=mode==="binary"?binary.view():legacy.view();
    return {...v,available:mode!=="waiting"&&v.available,protocol:mode==="waiting"?"negotiating":mode,budget:budget?.view()??null};
@@ -28,12 +30,12 @@ window.GLFiles=(()=>{
     t=GLTransport.create(c,{open:channel=>{
      if(!c||mode!=="waiting")return;
      if(channel.max<1024)return fallback();
-     binary.connect(channel,remoteMax,channel.max);localReady=true;wire({gl:"file2-ready",max:200_000_000,chunk:channel.max});activate();
+     binary.connect(channel,remoteMax,channel.max);localReady=true;wire({gl:"file2-ready",max:localBinaryMax(),chunk:channel.max});activate();
     },message:d=>{if(mode==="binary")binary.message(d);else if(mode==="waiting"&&typeof d==="string"&&d.length<=1024&&!pendingFrame)pendingFrame=d},closed:()=>{if(mode==="waiting")fallback();else if(mode==="binary"){binary.disconnect();emit()}}});
    }catch{fallback()}
   }
   function connect(owner){
-   disconnect();c=owner;budget=c.fileBudget||(c.fileBudget=GLRelay.budget(c.local));budget.setRoute(c.local?"local":"unknown");mode="waiting";remoteReady=null;localReady=false;remoteMax=200_000_000;pendingFrame=null;
+   disconnect();c=owner;budget=c.fileBudget||(c.fileBudget=GLRelay.budget(c.local,!!c.lan));budget.setRoute(c.local?"local":"unknown");mode="waiting";remoteReady=null;localReady=false;remoteMax=200_000_000;pendingFrame=null;
    timeout=setTimeout(()=>fallback(),10000);legacy.connect(owner);emit();
   }
   function disconnect(){
@@ -43,7 +45,7 @@ window.GLFiles=(()=>{
    if(owner!==c||typeof d?.gl!=="string")return false;
    if(d.gl==="file-cap"){
     legacy.message(owner,d);
-    if(mode==="waiting"){if(d.v===1&&d.binary===2&&GLTransport.supported(c)){remoteMax=Number.isSafeInteger(d.max)?Math.max(1,Math.min(200_000_000,d.max)):200_000_000;start()}else fallback(false)}
+    if(mode==="waiting"){if(d.v===1&&d.binary===2&&GLTransport.supported(c)){remoteMax=Number.isSafeInteger(d.binaryMax)&&d.binaryMax>0?Math.min(binarySendMax(),d.binaryMax):Number.isSafeInteger(d.max)?Math.max(1,Math.min(binarySendMax(),d.max)):200_000_000;start()}else fallback(false)}
     return true;
    }
    if(d.gl==="file2-ready"){
@@ -56,7 +58,7 @@ window.GLFiles=(()=>{
   }
   const route=(name,...args)=>{if(mode==="binary")return binary[name](...args);if(mode==="legacy")return legacy[name](...args)};
   function setRoute(owner,route){if(owner!==c||!budget)return;budget.setRoute(route);legacy.enforceLimit();binary.enforceLimit();emit()}
-  return {connect,disconnect,message,view,setRoute,offer:f=>route("offer",f),accept:()=>route("accept"),decline:()=>route("decline"),cancel:()=>route("cancel"),dismiss:()=>route("dismiss")};
+  return {connect,disconnect,message,view,setRoute,offer:f=>route("offer",f),accept:()=>route("accept"),decline:()=>route("decline"),cancel:()=>route("cancel"),dismiss:()=>{legacy.dismiss();binary.dismiss();emit()}};
  }
  return {create};
 })();

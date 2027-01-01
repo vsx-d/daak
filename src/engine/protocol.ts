@@ -3,6 +3,7 @@
 import "./protocol/identity.js";
 import "./protocol/relay.js";
 import "./protocol/transport.js";
+import "./protocol/file-sink.js";
 import "./protocol/file-legacy.js";
 import "./protocol/file-binary.js";
 import "./protocol/file-transfer.js";
@@ -25,6 +26,7 @@ export interface WirePacket {
 export interface FileOwner {
   id: string;
   local: boolean;
+  lan?: boolean;
   pc?: RTCPeerConnection;
   send: (data: unknown) => void;
   fileBudget?: unknown;
